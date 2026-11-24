@@ -23,10 +23,67 @@ export function currentPhase(firstDay, today) {
   return { ...PHASES[idx], index: idx, day: d + 1, week: Math.floor(d / 7) + 1 };
 }
 
-// 毎日のメニュー（合計30分）。auto のものは、その練習を最後までやると自動でつく
+// 毎日のメニュー（合計30分）。auto のものは、その練習を最後までやると自動でつく。act はホームの「始める」ボタンの行き先
 export const MENU = [
-  { key: "tsume", label: "詰将棋", min: 10, note: "今日の問題を解く", auto: "tsume" },
-  { key: "kata", label: "定跡", min: 5, note: "四間飛車の定跡ドリル（復習の手順と、新しい手順1本）", auto: "joseki" },
-  { key: "game", label: "対局を1局", min: 10, note: "将棋ウォーズの10分切れ負け" },
-  { key: "review", label: "振り返り", min: 5, note: "駒をタダで取られた手、詰みを逃した手を1つ探す" },
+  { key: "tsume", label: "詰将棋", min: 10, note: "今日の問題を解く", auto: "tsume", act: "daily" },
+  { key: "kata", label: "定跡", min: 5, note: "四間飛車の定跡ドリル（復習の手順と、新しい手順1本）", auto: "joseki", act: "joseki" },
+  { key: "game", label: "対局を1局", min: 10, note: "CPUと1局（将棋ウォーズで指して棋譜を取り込んでもよい）", act: "game" },
+  { key: "review", label: "振り返り", min: 5, note: "悪手ドリルを解く（対局を解析すると問題が増えます）", act: "drill" },
 ];
+
+// 未完了の最初の行の番号（全部終わっていれば -1）
+export function nextMenuIndex(menu, isDone) {
+  const i = menu.findIndex((m) => !isDone(m));
+  return i < 0 ? -1 : i;
+}
+
+// 取り込んだ対局の開始日時（ISO文字列）が、ローカルの today（YYYY-MM-DD）の日か
+export function isPlayedOn(startedAt, today) {
+  if (!startedAt) return false;
+  const d = new Date(startedAt);
+  if (Number.isNaN(d.getTime())) return false;
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` === today;
+}
+
+// ---- 日ごとの記録（days[日付] = { solved, correct, menu, tsume?, joseki? }） ----
+// 保存済みの形はそのまま: 自動でつく行（auto）は直下の d.tsume・d.joseki、手でつける行は d.menu[key]
+// その日の記録を返す（なければ作る）
+export function touchDay(days, today) {
+  return (days[today] ||= { solved: 0, correct: 0, menu: {} });
+}
+// メニューの行 key（MENU の key）を完了にする。done に false を渡すと外す。その日の記録を返す
+export function markDone(days, today, key, done = true) {
+  const d = touchDay(days, today);
+  const auto = MENU.find((m) => m.key === key)?.auto;
+  if (auto) d[auto] = done;
+  else d.menu = { ...(d.menu || {}), [key]: done };
+  return d;
+}
+// その日の記録 day（無くてもよい）で、メニューの行 key が完了しているか
+export function isDone(day, key) {
+  const auto = MENU.find((m) => m.key === key)?.auto;
+  return auto ? !!day?.[auto] : !!day?.menu?.[key];
+}
+// 今日の記録の「対局」にチェックを付ける（なければ作る）。その日の記録を返す
+export const markGameDone = (days, today) => markDone(days, today, "game");
+
+// 経過時間（自分の考えた時間）。ms は確定ぶん、since は今の手番の開始時刻（止まっているときは null）
+export function thinkTotal(ms, since, now) {
+  return (ms || 0) + (since == null ? 0 : Math.max(0, now - since));
+}
+// 3:12 の形。1時間を超えたら 1:02:03
+export function formatClock(ms) {
+  const t = Math.max(0, Math.floor((ms || 0) / 1000));
+  const s = t % 60, m = Math.floor(t / 60) % 60, h = Math.floor(t / 3600);
+  const ss = String(s).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+// 自分の指した手数（先手なら 1・3・5手目…）
+export function myMoveCount(totalMoves, isSente) {
+  return isSente ? Math.ceil(totalMoves / 2) : Math.floor(totalMoves / 2);
+}
+// 1手あたりの平均（秒・小数1桁）。手数が0なら null
+export function avgThinkSeconds(ms, count) {
+  return count > 0 ? Math.round(((ms || 0) / count) / 100) / 10 : null;
+}

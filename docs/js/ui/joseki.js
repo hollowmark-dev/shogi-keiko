@@ -1,11 +1,12 @@
 // 定跡ドリル: 手順の一覧・見て覚える・練習する
-import { parseSfen, makeMove, legalMoves, sameMove, pieceType, pieceColor, PROMOTED } from "../engine/shogi.js";
+import { parseSfen, makeMove, sameMove } from "../engine/shogi.js";
 import { START_SFEN } from "../engine/kif.js";
-import { PIECE_NAME } from "../engine/notation.js";
-import { boardHtml } from "./board.js";
+import { boardHtml, lastOf, marksOf } from "./board.js";
+import { createMoveInput } from "./board-input.js";
 import { esc, announce } from "./dom.js";
 import { grade } from "../game/srs.js";
-import { ME, drillStart } from "../game/joseki.js";
+import { markDone } from "../game/plan.js";
+import { meOf, drillStart, SIDE_LABEL } from "../game/joseki.js";
 
 const STEP_MS = 550;
 
@@ -15,7 +16,7 @@ function posAt(line, ply) {
   for (let i = 0; i < ply; i++) pos = makeMove(pos, line.moves[i]);
   return pos;
 }
-const lastOf = (line, ply) => (ply > 0 ? { from: line.moves[ply - 1].drop ? -1 : line.moves[ply - 1].from, to: line.moves[ply - 1].to } : null);
+const lastAt = (line, ply) => (ply > 0 ? lastOf(line.moves[ply - 1]) : null);
 const noteAt = (line, ply) => line.notes?.[String(ply)] || ""; // ply は1始まりの手数
 const CONF_LABEL = { "確認済み": "", "出典1つ": "出典1つ", "推定": "要確認" };
 
@@ -27,19 +28,30 @@ function statusLabel(rec, day) {
 }
 
 // ---- 一覧 ----
+// 一覧の先頭の説明。章の side がそろっていればその側で、混ざっていれば章ごとに示す
+function listIntro(chapters) {
+  const sides = [...new Set(chapters.map((c) => c.side || "gote"))];
+  const lead = sides.length === 1
+    ? `あなたは<strong>${SIDE_LABEL[sides[0]]}の四間飛車</strong>です（盤は${SIDE_LABEL[sides[0]]}が手前）。`
+    : "章ごとに、あなたの手番が変わります。";
+  return `<p class="task">${lead}相手の居飛車の作戦ごとに、応じ方を覚えます。</p>`;
+}
+
 export function renderJosekiList(app, ctx) {
   const { joseki, jprogress, day } = ctx;
+  const sides = new Set(joseki.chapters.map((c) => c.side || "gote"));
   app.onchange = null;
   app.innerHTML = `
     <header class="play-head">
       <button type="button" class="ghost back" data-act="home">← ホーム</button>
       <span class="prog">四間飛車の定跡</span>
     </header>
-    <p class="task">あなたは<strong>後手の四間飛車</strong>です（盤は後手が手前）。相手の居飛車の作戦ごとに、応じ方を覚えます。</p>
+    ${listIntro(joseki.chapters)}
     <button type="button" class="primary wide" data-act="today">今日の定跡（${ctx.settings.josekiCount}本）</button>
     ${joseki.chapters.map((ch) => `
       <section class="card">
         <h2>${esc(ch.title)}</h2>
+        ${sides.size > 1 ? `<p class="note">あなたは${SIDE_LABEL[ch.side || "gote"]}</p>` : ""}
         <p class="note">${esc(ch.summary)}</p>
         <ul class="lines">
           ${ch.lines.map((l) => {
@@ -69,13 +81,18 @@ export function renderJosekiList(app, ctx) {
 
 // ---- セッション ----
 // opts.learnOnly: 見るだけ（記録しない） / opts.forceDrill: 見て覚えるを飛ばす
+// opts.startPly: 練習を始める手数（CPU対局で定跡を外れた局面から。1本目だけに使う）
 export function startJosekiSession(app, ctx, ids, opts = {}) {
   const lines = ids.map((id) => ctx.lineById[id]);
-  const base = ctx.lines[0];
+  const baseOf = (line) => ctx.lineById[line.base]; // 共通部分を飛ばす基準の手順
   const results = [];
   let idx = 0;
   let st = null;
   let timer = null;
+  const input = createMoveInput({
+    getPos: () => st.pos, myColor: () => meOf(st.line), canMove: () => st.mode === "drill" && !st.done && !st.busy,
+    onMove: (m) => tryMove(m), onChange: () => renderDrill(),
+  });
 
   const back = () => { clearTimeout(timer); app.onclick = null; opts.learnOnly || opts.forceDrill ? renderJosekiList(app, ctx) : ctx.goHome(); };
 
@@ -87,7 +104,7 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
 
   // ---- 見て覚える ----
   function beginLearn(line) {
-    const start = drillStart(line, base);
+    const start = drillStart(line, baseOf(line));
     st = { mode: "learn", line, ply: start, start };
     renderLearn();
   }
@@ -100,7 +117,7 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
     const atEnd = ply >= line.moves.length;
     app.innerHTML = `
       ${head(line, opts.learnOnly ? "見る" : "まず手順を見ます")}
-      ${boardHtml({ pos, last: lastOf(line, ply), interactive: false, me: ME })}
+      ${boardHtml({ pos, last: lastAt(line, ply), interactive: false, me: meOf(line) })}
       <p class="kif kif-run">${ply ? `${ply}手目まで　` : "初期局面　"}${kifs}</p>
       <div class="note-box ${note ? "" : "empty"}">${note ? esc(note) : "（この手の解説はありません）"}</div>
       ${atEnd ? `<p class="msg info">${esc(line.verdict || "")}</p>${sourcesHtml(line)}` : ""}
@@ -118,13 +135,14 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
 
   // ---- 練習 ----
   function beginDrill(line) {
-    const start = drillStart(line, base);
+    const start = opts.startPly != null && idx === 0 ? opts.startPly : drillStart(line, baseOf(line));
     st = {
-      mode: "drill", line, ply: start, start, pos: posAt(line, start), last: lastOf(line, start),
-      selected: null, targets: new Set(), promo: null, marks: null, mistakes: 0,
+      mode: "drill", line, ply: start, start, pos: posAt(line, start), last: lastAt(line, start),
+      marks: null, mistakes: 0,
       msg: start ? `${start}手目まで進めました。ここから指してください。` : "初手から指してください。", msgType: "info",
       note: "", done: false, busy: false,
     };
+    input.reset();
     renderDrill();
     autoPlay();
   }
@@ -132,16 +150,17 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
   function playLineMove() {
     const m = st.line.moves[st.ply];
     st.pos = makeMove(st.pos, m);
-    st.last = { from: m.drop ? -1 : m.from, to: m.to };
+    st.last = lastOf(m);
     st.ply++;
     st.note = noteAt(st.line, st.ply);
-    st.selected = null; st.targets = new Set(); st.marks = null; st.promo = null;
+    st.marks = null;
+    input.reset();
   }
 
-  // 相手（先手）の手を自動で指す
+  // 相手の手を自動で指す
   function autoPlay() {
     if (st.ply >= st.line.moves.length) { finishLine(); return; }
-    if (st.pos.turn === ME) { renderDrill(); return; }
+    if (st.pos.turn === meOf(st.line)) { renderDrill(); return; }
     st.busy = true;
     renderDrill();
     timer = setTimeout(() => {
@@ -151,15 +170,6 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
       st.msgType = "";
       autoPlay();
     }, STEP_MS);
-  }
-
-  function legalFrom(sel) {
-    return legalMoves(st.pos).filter((m) => (sel.drop ? m.drop === sel.drop : !m.drop && m.from === sel.from));
-  }
-  function select(sel) {
-    st.selected = sel;
-    st.targets = new Set(sel ? legalFrom(sel).map((m) => m.to) : []);
-    renderDrill();
   }
 
   function tryMove(m) {
@@ -180,9 +190,9 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
       ? `それも定跡（「${other.name}」）ですが、今は「${st.line.name}」を練習中です。正解は ${want}。`
       : `定跡は ${want} です。光っているマスを確かめて、指し直してください。`;
     st.msgType = "ng";
-    st.marks = { from: expect.drop ? -1 : expect.from, to: expect.to, drop: expect.drop || 0 };
+    st.marks = marksOf(expect);
     st.note = noteAt(st.line, st.ply + 1);
-    st.selected = null; st.targets = new Set();
+    input.reset();
     renderDrill();
   }
 
@@ -203,18 +213,11 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
 
   function renderDrill() {
     const line = st.line;
-    let promo = "";
-    if (st.promo) {
-      const t = pieceType(st.pos.board[st.promo[0].from]);
-      promo = `<div class="promo"><button type="button" class="primary" data-promo="1">成る（${PIECE_NAME[t + PROMOTED]}）</button>
-        <button type="button" data-promo="0">成らない（${PIECE_NAME[t]}）</button>
-        <button type="button" class="ghost" data-promo="x">やめる</button></div>`;
-    }
     const isLast = idx + 1 >= lines.length;
     app.innerHTML = `
       ${head(line, `${idx + 1} / ${lines.length}`)}
-      ${boardHtml({ pos: st.pos, selected: st.selected, targets: st.targets, last: st.last, marks: st.marks, interactive: !st.done && !st.busy, me: ME })}
-      ${promo}
+      ${boardHtml({ pos: st.pos, ...input.viewProps(), last: st.last, marks: st.marks, interactive: !st.done && !st.busy, me: meOf(line) })}
+      ${input.promoHtml()}
       <p class="msg ${st.msgType}" aria-live="polite">${esc(st.msg) || "&nbsp;"}</p>
       <div class="note-box ${st.note ? "" : "empty"}">${st.note ? esc(st.note) : `${st.ply}手目`}</div>
       ${st.done ? `<p class="verdict">${esc(line.verdict || "")}</p>` : ""}
@@ -241,8 +244,7 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
 
   function finishSession() {
     if (!opts.learnOnly && !opts.forceDrill) {
-      const d = (ctx.days[ctx.today] ||= { solved: 0, correct: 0, menu: {} });
-      d.joseki = true;
+      markDone(ctx.days, ctx.today, "kata");
       ctx.save();
     }
     if (opts.learnOnly || opts.forceDrill) { back(); return; }
@@ -280,37 +282,14 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
     if (act === "showhint") {
       const expect = st.line.moves[st.ply];
       st.mistakes++;
-      st.marks = { from: expect.drop ? -1 : expect.from, to: expect.to, drop: expect.drop || 0 };
+      st.marks = marksOf(expect);
       st.msg = `正解は ${st.line.kif[st.ply]}。指してみてください。`;
       st.msgType = "info";
       st.note = noteAt(st.line, st.ply + 1);
       renderDrill();
       return;
     }
-    if (el.dataset.promo != null) {
-      const cands = st.promo;
-      st.promo = null;
-      if (el.dataset.promo === "x") { select(null); return; }
-      tryMove(cands.find((m) => m.promote === (el.dataset.promo === "1")));
-      return;
-    }
-    if (el.dataset.hand != null) {
-      const t = Number(el.dataset.hand);
-      select(st.selected && st.selected.drop === t ? null : { drop: t });
-      return;
-    }
-    if (el.dataset.sq != null) {
-      const s = Number(el.dataset.sq);
-      if (st.selected && st.targets.has(s)) {
-        const cands = legalFrom(st.selected).filter((m) => m.to === s);
-        if (cands.length === 2) { st.promo = cands; renderDrill(); return; }
-        tryMove(cands[0]);
-        return;
-      }
-      const pc = st.pos.board[s];
-      if (pc && pieceColor(pc) === ME && !(st.selected && st.selected.from === s)) select({ from: s });
-      else select(null);
-    }
+    input.handleClick(el);
   };
 
   beginLine();

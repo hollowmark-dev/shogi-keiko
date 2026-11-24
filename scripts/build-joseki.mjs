@@ -10,6 +10,8 @@ const chapters = src.chapters.map((ch) => ({
   key: ch.key,
   title: ch.title,
   summary: ch.summary,
+  side: ch.side || "gote", // 自分の手番: "gote" | "sente"
+  base: ch.base || `${ch.key}-1`, // 練習で共通部分を飛ばす基準の手順 id（省略時は章の最初の手順）
   lines: ch.lines.map((l, i) => {
     const id = `${ch.key}-${i + 1}`;
     let parsed = [];
@@ -26,6 +28,15 @@ const chapters = src.chapters.map((ch) => ({
     };
   }),
 }));
+
+// side と base の検証（base は同じ側の手順であること）
+const lineSide = new Map();
+for (const ch of chapters) for (const l of ch.lines) lineSide.set(l.id, ch.side);
+for (const ch of chapters) {
+  if (ch.side !== "gote" && ch.side !== "sente") errors.push(`${ch.title}: side は "gote" か "sente"（${ch.side}）`);
+  if (!lineSide.has(ch.base)) errors.push(`${ch.title}: base「${ch.base}」という手順がない`);
+  else if (lineSide.get(ch.base) !== ch.side) errors.push(`${ch.title}: base「${ch.base}」は別の側の手順`);
+}
 
 // 同じ章で、同じ手順が重複していないか
 for (const ch of chapters) {

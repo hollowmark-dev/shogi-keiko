@@ -29,8 +29,19 @@ export function grade(rec, correct, day) {
   return r;
 }
 
-// 3手詰を混ぜ始める条件: 1手詰を40問以上解き、正答率80%以上
-export const UNLOCK_SOLVED = 40, UNLOCK_RATE = 0.8;
+// 詰将棋の手数の段。手数を足すときはここに1行足す（出題・解禁・ホームの表・「◯手詰だけ」はこの表から回る）
+//   unlock: from 手詰を solved 問以上解き、正答率 rate 以上になると混ざり始める（無ければ最初から）
+//   share: 新しい問題を出すとき、この段を選ぶ割合（無ければ、ほかの段が無いときの穴埋め）
+export const TIERS = [
+  { plies: 1 },
+  { plies: 3, unlock: { from: 1, solved: 40, rate: 0.8 }, share: 0.7 },
+];
+export const tierLabel = (t) => `${t.plies}手詰`;
+// 問題データにある手数の段だけ（無い段は表示も出題もしない）
+export const tiersIn = (problems, tiers = TIERS) => tiers.filter((t) => problems.some((p) => p.plies === t.plies));
+
+// 3手詰を混ぜ始める条件（互換用の別名）
+export const UNLOCK_SOLVED = TIERS[1].unlock.solved, UNLOCK_RATE = TIERS[1].unlock.rate;
 export function stats(problems, progress, plies) {
   let seen = 0, correct = 0, wrong = 0, mastered = 0;
   for (const p of problems) {
@@ -44,10 +55,15 @@ export function stats(problems, progress, plies) {
   const rate = correct + wrong ? correct / (correct + wrong) : 0;
   return { total, seen, correct, wrong, rate, mastered };
 }
+// その段が出題に混ざる状態か。settings.allow3 は、解禁の条件がある段を前倒しする
+export function tierUnlocked(tier, problems, progress, settings) {
+  const u = tier.unlock;
+  if (!u || settings.allow3) return true;
+  const s = stats(problems, progress, u.from);
+  return s.seen >= u.solved && s.rate >= u.rate;
+}
 export function threeUnlocked(problems, progress, settings) {
-  if (settings.allow3) return true;
-  const s = stats(problems, progress, 1);
-  return s.seen >= UNLOCK_SOLVED && s.rate >= UNLOCK_RATE;
+  return tierUnlocked(TIERS.find((t) => t.plies === 3), problems, progress, settings);
 }
 
 export function dueCount(problems, progress, day) {
@@ -55,26 +71,26 @@ export function dueCount(problems, progress, day) {
 }
 
 // 今日の出題: 復習（期日が来たもの）→ 新しい問題の順
-// only: 1 か 3 を渡すとその手数だけ
-export function buildSession(problems, progress, settings, day, only = 0) {
+// only: 手数（1・3…）を渡すとその段だけ。tiers: 段の表（テストで差し替えられる）
+export function buildSession(problems, progress, settings, day, only = 0, tiers = TIERS) {
   const size = settings.dailyCount;
   const pool = only ? problems.filter((p) => p.plies === only) : problems;
   const due = pool
     .filter((p) => progress[p.id] && progress[p.id].due <= day)
     .sort((a, b) => progress[a.id].due - progress[b.id].due || progress[a.id].box - progress[b.id].box);
   const ids = due.slice(0, size).map((p) => p.id);
-  const fresh1 = pool.filter((p) => p.plies === 1 && !progress[p.id]);
-  const fresh3 = pool.filter((p) => p.plies === 3 && !progress[p.id]);
-  const use3 = only === 3 || (!only && threeUnlocked(problems, progress, settings));
-  const use1 = only !== 3;
-  let i1 = 0, i3 = 0;
-  while (ids.length < size && (i1 < fresh1.length || i3 < fresh3.length)) {
-    // 3手詰が解禁されたら 新規は 3手:1手 = 7:3
-    const want3 = use3 && (!use1 || rngLike(ids.length, day) < 0.7);
-    if (want3 && i3 < fresh3.length) ids.push(fresh3[i3++].id);
-    else if (use1 && i1 < fresh1.length) ids.push(fresh1[i1++].id);
-    else if (use3 && i3 < fresh3.length) ids.push(fresh3[i3++].id);
-    else break;
+  // 新しい問題の在庫（手数の段ごと）。only のときはその段だけ、そうでなければ解禁された段
+  const stock = tiers
+    .filter((t) => (only ? t.plies === only : tierUnlocked(t, problems, progress, settings)))
+    .map((t) => ({ share: t.share, list: pool.filter((p) => p.plies === t.plies && !progress[p.id]), i: 0 }));
+  while (ids.length < size) {
+    const left = stock.filter((s) => s.i < s.list.length);
+    if (!left.length) break;
+    // 割合(share)のある段は、その割合で選ぶ（解禁された3手詰は 新規の 3手:1手 = 7:3）。選ばれなければ、割合のない段、無ければ残りの最後
+    const r = rngLike(ids.length, day);
+    const pick = [...left].reverse().find((s) => s.share != null && r < s.share)
+      || left.find((s) => s.share == null) || left[left.length - 1];
+    ids.push(pick.list[pick.i++].id);
   }
   return ids;
 }

@@ -1,5 +1,7 @@
 // 詰将棋（1手詰・3手詰）を自動生成して docs/data/tsume.json に書き出す。
 //   node scripts/generate.mjs [1手詰の数] [3手詰の数] [seed]
+//   node scripts/generate.mjs --plies 1,3 --counts 300,300 --seed 20261004   （手数の一覧を渡す形。既定は srs.js の TIERS の手数）
+//   同じ seed・同じ手数の並びなら、どちらの書き方でも同じ問題になる。生成できる手数は 1 と 3
 //
 // 採用条件（すべて厳密な合法手で判定。無駄合も合法手として扱う）
 //   - 初形で玉に王手がかかっていない、行き所のない駒・二歩がない
@@ -14,9 +16,22 @@ import {
 import { solveFirstMoves, canMate, chooseDefense, mateInOneMoves, checkMoves } from "../docs/js/engine/mate.js";
 import { moveToKif } from "../docs/js/engine/notation.js";
 
-const want1 = Number(process.argv[2] || 300);
-const want3 = Number(process.argv[3] || 300);
-let seed = Number(process.argv[4] || 20261004);
+import { TIERS } from "../docs/js/game/srs.js";
+
+// 引数: --plies 1,3 --counts 300,300 --seed N。--付きが無ければ従来の位置引数（1手詰の数・3手詰の数・seed）
+function parseArgs(argv) {
+  const flag = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
+  const defPlies = TIERS.map((t) => t.plies);
+  if (argv.some((a) => a.startsWith("--"))) {
+    const plies = flag("plies") ? flag("plies").split(",").map(Number) : defPlies;
+    const counts = flag("counts") ? flag("counts").split(",").map(Number) : plies.map(() => 300);
+    if (counts.length !== plies.length) throw new Error("--plies と --counts の数が合いません");
+    return { plies, counts, seed: Number(flag("seed") || 20261004) };
+  }
+  return { plies: defPlies, counts: defPlies.map((_, i) => Number(argv[i] || 300)), seed: Number(argv[defPlies.length] || 20261004) };
+}
+const args = parseArgs(process.argv.slice(2));
+let seed = args.seed;
 
 function rng() { // mulberry32
   seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
@@ -87,6 +102,7 @@ function handEmpty(pos, color) {
 }
 
 function tryProblem(pos, plies) {
+  if (plies !== 1 && plies !== 3) throw new Error(`${plies}手詰の生成には未対応です（1手詰・3手詰のみ）`);
   if (plies === 3 && canMate(pos, 1)) return null;
   const firsts = solveFirstMoves(pos, plies);
   if (firsts.length !== 1) return null;
@@ -131,9 +147,9 @@ function generate(plies, want, idPrefix) {
   return out.map((p, i) => ({ id: `${idPrefix}${String(i + 1).padStart(3, "0")}`, ...p }));
 }
 
-const problems = [...generate(1, want1, "m1-"), ...generate(3, want3, "m3-")];
+const problems = args.plies.flatMap((plies, i) => generate(plies, args.counts[i], `m${plies}-`));
 // moves は SFEN と合わせて再現できるよう最小限に
 for (const p of problems) p.moves = p.moves.map((m) => (m.drop ? { drop: m.drop, to: m.to } : { from: m.from, to: m.to, promote: m.promote }));
 const outPath = new URL("../docs/data/tsume.json", import.meta.url);
-writeFileSync(outPath, JSON.stringify({ version: 1, seed: Number(process.argv[4] || 20261004), problems }, null, 0));
+writeFileSync(outPath, JSON.stringify({ version: 1, seed: args.seed, problems }, null, 0));
 console.log(`書き出し: ${problems.length}問`);
