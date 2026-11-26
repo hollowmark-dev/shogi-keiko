@@ -9,9 +9,12 @@ import { createMoveInput } from "./board-input.js";
 import { explainMate } from "./explain.js";
 import { grade } from "../game/srs.js";
 import { touchDay, markDone } from "../game/plan.js";
-import { esc, announce } from "./dom.js";
+import { esc, announce, topbar, dock, kifuText as kd } from "./dom.js";
+import { icon } from "./icons.js";
+import { progressBar, kifuInline, question, endScreen } from "./practice-parts.js";
 
 const STEP_MS = 650;
+let introShown = false; // 「先手番です…」の長い説明は、開いてから最初の1問だけ
 
 // ctx: { byId, progress, days, today, day, save(), goHome(), title }
 export function startSession(app, ctx, ids) {
@@ -33,8 +36,9 @@ export function startSession(app, ctx, ids) {
     st = {
       p, start, pos: start, ply: 0, last: null,
       phase: "play", firstTry: true, hinted: false, graded: session.inRetry,
-      msg: "", msgType: "", explain: [], kif: [], hintSq: -1, hintDrop: 0,
+      msg: "", msgType: "", explain: [], kif: [], hintSq: -1, hintDrop: 0, intro: st && st.p === p ? st.intro : !introShown,
     };
+    introShown = true;
     input.reset();
     render();
   }
@@ -55,7 +59,7 @@ export function startSession(app, ctx, ids) {
   function lastTo() { return st.last ? st.last.to : -1; }
 
   function play(m) {
-    st.kif.push(moveToKif(st.pos, m, lastTo()));
+    st.kif.push(moveToKif(st.pos, m, lastTo()).replace(/　/g, ""));
     st.pos = makeMove(st.pos, m);
     st.last = lastOf(m);
     input.reset();
@@ -179,15 +183,14 @@ export function startSession(app, ctx, ids) {
     ctx.save();
     const n = session.results.length;
     const ok = session.results.filter((r) => r.correct).length;
-    app.innerHTML = `
-      <section class="card result">
-        <h2>おつかれさまでした</h2>
-        <p class="big">${ok} / ${n} 問 正解</p>
-        <p>間違えた問題は明日もう一度出ます。正解した問題は、正解を重ねるごとに1日後→3日後→1週間後…と間隔を空けて出ます。</p>
-        <ul class="res-list">${session.results.map((r) => `<li class="${r.correct ? "ok" : "ng"}">${r.correct ? "○" : "×"} ${esc(ctx.byId[r.id].line.join(" "))}</li>`).join("")}</ul>
-        <button type="button" class="primary" data-act="home">ホームへ</button>
-      </section>`;
-    app.querySelector("[data-act=home]").addEventListener("click", ctx.goHome);
+    app.innerHTML = `${topbar({ back: { label: "ホーム", act: "home", aria: "ホームへ戻る" }, title: ctx.title })}
+      ${endScreen({
+        kicker: "おつかれさまでした", ok, n, unit: "問 正解",
+        note: "間違えた問題は明日もう一度出ます。",
+        rows: session.results.map((r) => ({ ok: r.correct, html: ctx.byId[r.id].line.map((k) => `<span class="t-kifu nb">${esc(kd(k))}</span>`).join(" ") })),
+      })}
+      ${dock(`<button type="button" class="btn-primary" data-act="home">ホームへ</button>`)}`;
+    app.onclick = (e) => { if (e.target.closest("[data-act=home]")) { app.onclick = null; ctx.goHome(); } };
     announce(`${n}問中${ok}問正解`);
   }
 
@@ -200,21 +203,27 @@ export function startSession(app, ctx, ids) {
       interactive: st.phase === "play", oppHand: "all",
     };
     const buttons = [];
-    if (st.phase === "play") buttons.push(`<button type="button" class="ghost" data-act="hint">ヒント</button>`, `<button type="button" class="ghost" data-act="answer">答えを見る</button>`);
-    if (st.phase === "wrong") buttons.push(`<button type="button" class="primary" data-act="retry">もう一度</button>`, `<button type="button" data-act="answer">答えを見る</button>`, `<button type="button" class="ghost" data-act="next">次へ</button>`);
-    if (st.phase === "done") buttons.push(`<button type="button" class="primary" data-act="next">次へ</button>`);
-    app.innerHTML = `
-      <header class="play-head">
-        <button type="button" class="ghost back" data-act="home" aria-label="ホームへ戻る">← ホーム</button>
-        <span class="prog">${esc(ctx.title)}　${label}</span>
-      </header>
-      <p class="task"><strong>${p.plies}手詰</strong>　先手番です。王手の連続で玉を詰ませてください。</p>
-      ${boardHtml(view)}
-      ${input.promoHtml()}
-      <p class="msg ${st.msgType}" aria-live="polite">${esc(st.msg) || "&nbsp;"}</p>
-      ${st.kif.length ? `<p class="kif">${esc(st.kif.join("　"))}</p>` : ""}
-      ${st.explain.length ? `<div class="explain"><h3>なぜ詰んでいるか</h3><ul>${st.explain.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-      <div class="actions">${buttons.join("")}</div>`;
+    if (st.phase === "play") buttons.push(`<button type="button" class="btn" data-act="hint">${icon("hint")}<span>ヒント</span></button>`, `<button type="button" class="btn-text" data-act="answer">答えを見る</button>`);
+    if (st.phase === "wrong") buttons.push(`<button type="button" class="btn-primary" data-act="retry">もう一度</button>`, `<button type="button" class="btn" data-act="answer">答えを見る</button>`, `<button type="button" class="btn-text" data-act="next">次へ</button>`);
+    if (st.phase === "done") buttons.push(`<button type="button" class="btn-primary" data-act="next">次へ</button>`);
+    const ok = st.phase === "done" && st.msgType === "ok";
+    // 正解の朱の丸印は、詰ませた手の移動先のマスの上に重ねる（初めて出すときだけ描く）
+    const stampNow = ok && st.last;
+    if (stampNow) view.stampSq = st.last.to, view.stampDraw = !st.stamped;
+    if (stampNow) st.stamped = true;
+    app.innerHTML = `${topbar({ back: { label: "ホーム", act: "home", aria: "ホームへ戻る" }, title: ctx.title, aside: esc(label) })}
+      ${progressBar(session.i + (st.phase === "done" ? 1 : 0), total)}
+      <div class="dr-wrap">
+        ${question("", `${p.plies}手詰`, st.intro ? `<p class="t-note">先手番です。王手の連続で玉を詰ませます。</p>` : "")}
+        <div class="dr-stage">
+          ${boardHtml(view)}
+          ${input.promoHtml()}
+          <p class="dr-msg ${st.msgType}" aria-live="polite"><span>${kifuInline(st.msg)}</span></p>
+          ${st.kif.length ? `<p class="dr-kif t-sub">${st.kif.map((k) => `<span class="t-kifu nb">${esc(kd(k))}</span>`).join("　")}</p>` : ""}
+          ${st.explain.length ? `<div class="dr-detail"><p class="t-note">なぜ詰んでいるか</p><ul>${st.explain.map((l) => `<li>${esc(l.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)))}</li>`).join("")}</ul></div>` : ""}
+        </div>
+      </div>
+      ${dock(buttons.join(""), "操作")}`;
     if (st.hintSq >= 0 && st.phase === "play") app.querySelector(`[data-sq="${st.hintSq}"]`)?.classList.add("hint");
     if (st.hintDrop && st.phase === "play") app.querySelector(`[data-hand="${st.hintDrop}"]`)?.classList.add("hint");
   }

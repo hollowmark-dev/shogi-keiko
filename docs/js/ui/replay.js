@@ -12,30 +12,35 @@ import { isStopped } from "../engine/usi-session.js";
 import { buildAnalysis, summarize, validAnalysis, GRADES } from "../game/analysis.js";
 import { pvLine, explainBlunder } from "../game/blunder.js";
 import { gameDrillIds } from "../game/mistakes.js";
-import { evalParts, yourScore, candidateRows, pvTail, evalRatio, evalLabel, evalChange, moveEvals, evalDiff, diffText, EVAL_CLIP } from "../game/candidates.js";
+import { evalParts, yourScore, candidateRows, pvTail, evalRatio, evalLabel, evalShort, evalChange, moveEvals, evalDiff, diffText, EVAL_CLIP } from "../game/candidates.js";
 import * as V from "../game/variation.js";
 import { updateGame } from "../game/storage.js";
 import { replay, gameToKif, resultText, opponentLabel, RESULT_LABEL } from "../game/kifu.js";
 import { boardHtml, lastOf } from "./board.js";
 import { createMoveInput } from "./board-input.js";
 import { createPvPlayer } from "./pv-player.js";
-import { esc, copyText } from "./dom.js";
+import { esc, copyText, dock, announce, kifuText } from "./dom.js";
+import { kifuInline } from "./practice-parts.js";
+import { graphGeom, graphTicks } from "../game/graph-geom.js";
+import { icon } from "./icons.js";
 
 const GRADE_CLASS = { "大悪手": "g-big", "悪手": "g-bad", "疑問手": "g-q" };
+// 札: 悪手・大悪手は朱の枠、疑問手は薄い朱の地（色は朱だけ。種類は文字で分かる）
+const BADGE_CLASS = { "大悪手": "accent", "悪手": "accent", "疑問手": "soft" };
+// 文の中の棋譜の1手（明朝・折り返さない）
+const kifSpan = (t) => `<span class="t-kifu nb">${esc(kd(t))}</span>`;
 const strip = (t) => t.replace(/　/g, "");
+// 読み筋の手の並び（半角の空白で区切る）の表記をそろえる。kifuText は空白を詰めるので、手ごとに通す
+const kd2 = (t) => t.split(" ").map(kd).join(" ");
 const WIDE = "(min-width: 900px)";
 
-// 評価値グラフの寸法。広い画面は大きく目盛り付き、狭い画面は低く0の線だけ。縦軸は評価値 ±EVAL_CLIP で頭打ち（v は -1〜1）
-function graphGeom(wide, n) {
-  const g = wide ? { GW: 600, GH: 120, GL: 30, GR: 8, GT: 8, GB: 18 } : { GW: 340, GH: 56, GL: 4, GR: 4, GT: 4, GB: 4 };
-  g.gx = (p) => g.GL + (n ? p / n : 0) * (g.GW - g.GL - g.GR);
-  g.gy = (v) => g.GT + (1 - (v + 1) / 2) * (g.GH - g.GT - g.GB);
-  g.n = n;
-  return g;
-}
+// 棋譜の表記をそろえる（dom.js の kifuText）
+const kd = kifuText;
 
 // rates: 各局面のあなたの評価値を ±EVAL_CLIP で頭打ちにして -1〜1 にした値か null（詰みは ±1）。dots: あなたの悪い手、oppDots: 相手の悪い手（小さい白抜き）
-function graphSvg(g, rates, dots, oppDots, wide) {
+// 点は2種だけ: 悪手・大悪手＝朱の塗り丸（大悪手は大きく）、疑問手＝墨の白抜き丸
+// draw: true のときだけ線を左から描く（初回だけ）
+function graphSvg(g, rates, dots, oppDots, draw) {
   const { GW, GH, GL, GR, GT, GB, gx, gy, n } = g;
   const pts = rates.map((r, p) => `${gx(p).toFixed(1)} ${gy(r ?? 0).toFixed(1)}`);
   let d = "", pen = false;
@@ -46,24 +51,23 @@ function graphSvg(g, rates, dots, oppDots, wide) {
   });
   const mid = gy(0);
   const area = `M${gx(0)} ${mid}L${pts.join("L")}L${gx(n)} ${mid}Z`;
-  const ticks = [];
-  if (wide) for (let p = 0; p <= n; p += n > 100 ? 40 : 20) ticks.push(p);
   const dot = (m, r, cls) => `<circle class="wg-dot ${cls}" cx="${gx(m.ply).toFixed(1)}" cy="${gy(rates[m.ply] ?? 0).toFixed(1)}" r="${r}"/>`;
   return `<svg class="wgraph" viewBox="0 0 ${GW} ${GH}" role="img" aria-label="あなたから見た評価値の推移グラフ（上ほどあなたが有利、±${EVAL_CLIP}で頭打ち）。押すかなぞると、その手数へ移動します">
     <defs><clipPath id="wg-top"><rect x="${GL}" y="${GT}" width="${GW - GL - GR}" height="${mid - GT}"/></clipPath>
       <clipPath id="wg-bot"><rect x="${GL}" y="${mid}" width="${GW - GL - GR}" height="${GH - GB - mid}"/></clipPath></defs>
-    <rect class="wg-bg" x="${GL}" y="${GT}" width="${GW - GL - GR}" height="${GH - GT - GB}"/>
     <path class="wg-fill-up" d="${area}" clip-path="url(#wg-top)"/>
     <path class="wg-fill-dn" d="${area}" clip-path="url(#wg-bot)"/>
+    <line class="wg-edge" x1="${GL}" x2="${GW - GR}" y1="${GT}" y2="${GT}"/>
+    <line class="wg-edge" x1="${GL}" x2="${GW - GR}" y1="${GH - GB}" y2="${GH - GB}"/>
     <line class="wg-mid" x1="${GL}" x2="${GW - GR}" y1="${mid}" y2="${mid}"/>
-    ${wide ? `<line class="wg-axis" x1="${GL}" x2="${GL}" y1="${GT}" y2="${GH - GB}"/>
-    <text x="${GL - 3}" y="${gy(1) + 3}" text-anchor="end">+${EVAL_CLIP}</text>
-    <text x="${GL - 3}" y="${mid + 3}" text-anchor="end">0</text>
-    <text x="${GL - 3}" y="${gy(-1) + 3}" text-anchor="end">−${EVAL_CLIP}</text>` : ""}
-    ${ticks.map((p) => `<text x="${gx(p)}" y="${GH - 5}" text-anchor="middle">${p}</text>`).join("")}
-    <path class="wg-line" d="${d}"/>
+    <line class="wg-axis" x1="${GL}" x2="${GL}" y1="${GT}" y2="${GH - GB}"/>
+    <text x="${GL - 6}" y="${gy(1) + 4}" text-anchor="end">+${EVAL_CLIP}</text>
+    <text x="${GL - 6}" y="${mid + 4}" text-anchor="end">0</text>
+    <text x="${GL - 6}" y="${gy(-1) + 4}" text-anchor="end">−${EVAL_CLIP}</text>
+    ${graphTicks(g).map((k) => `<text x="${k.x.toFixed(1)}" y="${GH - 4}" text-anchor="${k.anchor}">${k.p}</text>`).join("")}
+    <path class="wg-line${draw ? " draw" : ""}" pathLength="1" d="${d}"/>
     ${oppDots.map((m) => dot(m, 3, "opp")).join("")}
-    ${dots.map((m) => dot(m, m.grade === "大悪手" ? 6 : 4, GRADE_CLASS[m.grade])).join("")}
+    ${dots.map((m) => dot(m, m.grade === "大悪手" ? 6 : m.grade === "悪手" ? 4 : 3.5, GRADE_CLASS[m.grade])).join("")}
     <g class="wg-cursor"></g>
   </svg>`;
 }
@@ -80,7 +84,9 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
   const mq = window.matchMedia(WIDE);
   let vs = V.createState(rec.moves);   // 本譜と変化の状態（保存しない）
   let lv = null;                       // いまの局面 { pos, prevTo, last, texts: 変化の手の表記, text: 直前の手の表記 }
-  let tab = "mist";                    // 狭い画面の下のタブ
+  let tab = "mist";                    // 下のタブ（悪手／棋譜）
+  let menuOpen = false, copied = false; // 「…」メニュー
+  let graphDrawn = false, graphW = 0;  // グラフの線を描くのは初回だけ／いまの幅
   let copyMsg = "", showText = "";
   let running = null;                  // 解析中: { text, done, total }
   let runId = 0;                       // 解析の世代。やめる・やり直すで進める
@@ -166,13 +172,11 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
 
   // ---- 状態を変える入口（棋譜・グラフ・悪手・← → のどれもここを通る） ----
   function apply(next) {
-    const hadMist = !!mistakeNow();
     pv.stop(true); lastPvReq = null;
     input.reset();
     candSel = null;
     vs = next;
     calc();
-    if (mistakeNow() && !hadMist) tab = "cands"; // 悪手の局面に来たら候補手へ
     refreshAll();
   }
   const go = (p) => apply(V.goPly(vs, p));
@@ -208,45 +212,51 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     const el = R("band");
     if (v) {
       el.className = "rp-band pv-box";
-      el.innerHTML = `<p class="pv-run" aria-live="polite"><strong>${esc(v.meta.label)}</strong>　${v.shown.map((s) => esc(s.text)).join("　") || "…"}</p>
-        <div class="actions"><button type="button" data-act="pv-stop" ${v.running ? "" : "disabled"}>止める</button>
-          <button type="button" data-act="pv-reset">元に戻す</button></div>`;
+      el.innerHTML = `<p class="pv-run" aria-live="polite"><strong class="t-kifu">${esc(kd(v.meta.label))}</strong>　${v.shown.map((s) => kifSpan(s.text)).join("　") || "…"}</p>
+        <div class="rp-bandbtns"><button type="button" class="btn" data-act="pv-stop" ${v.running ? "" : "disabled"}>止める</button>
+          <button type="button" class="btn" data-act="pv-reset">元に戻す</button></div>`;
     } else if (vs.branch) {
       el.className = "rp-band var-band";
-      el.innerHTML = `<p class="pv-run"><strong>変化 ${vs.branch.i}手目</strong>（本譜${vs.ply}手目から分岐）</p>
-        <div class="actions"><button type="button" data-act="tomain">本譜に戻る</button></div>`;
+      el.innerHTML = `<p class="pv-run"><strong class="t-kifu">変化 ${vs.branch.i}手目</strong>　<span class="nb">本譜${vs.ply}手目から分岐</span></p>
+        <div class="rp-bandbtns"><button type="button" class="btn" data-act="tomain">本譜に戻る</button></div>`;
     } else { el.className = "rp-band"; el.innerHTML = ""; }
   }
 
+  // 送りの操作。狭い画面は下の固定の帯（dock）、広い画面は駒台の下（どちらも描いて、CSS で片方を隠す）
   function renderCtl() {
     const first = !vs.branch && vs.ply === 0;
     const end = vs.branch ? vs.branch.i >= vs.branch.moves.length : vs.ply >= steps.length;
     const mp = mistakePlies();
     const hasPrev = mp.some((p) => (vs.branch ? p <= vs.ply : p < vs.ply)), hasNext = mp.some((p) => p > vs.ply);
-    R("ctl").innerHTML = `
-      <button type="button" data-act="first" aria-label="最初へ" ${first ? "disabled" : ""}>|◀</button>
-      <button type="button" data-act="back" data-rep="1" aria-label="1手戻る" ${first ? "disabled" : ""}>◀</button>
-      <button type="button" data-act="fwd" data-rep="1" aria-label="1手進む" ${end ? "disabled" : ""}>▶</button>
-      <button type="button" data-act="last" aria-label="最後へ" ${end ? "disabled" : ""}>▶|</button>
-      ${an ? `<button type="button" class="m-prev" data-act="prev-mist" ${hasPrev ? "" : "disabled"}>▲前の悪手</button>
-      <button type="button" class="m-next" data-act="next-mist" ${hasNext ? "" : "disabled"}>次の悪手▼</button>` : ""}`;
+    const ic = (act, name, label, dis, rep) => `<button type="button" class="btn dock-icon" data-act="${act}"${rep ? ` data-rep="1"` : ""} aria-label="${label}" ${dis ? "disabled" : ""}>${icon(name)}</button>`;
+    const nav = ic("first", "first", "最初へ", first) + ic("back", "prev", "1手戻る", first, true) + ic("fwd", "step", "1手進む", end, true) + ic("last", "last", "最後へ", end);
+    const next = an ? `<button type="button" class="btn-primary rp-next" data-act="next-mist" ${hasNext ? "" : "disabled"}>${icon("next-mistake")}<span>次の悪手</span></button>` : "";
+    const prev = an ? `<button type="button" class="btn rp-prev" data-act="prev-mist" ${hasPrev ? "" : "disabled"}>${icon("prev-mistake")}<span>前の悪手</span></button>` : "";
+    app.querySelector(":scope > .rp-dock").innerHTML = nav + next;
+    R("ctl").innerHTML = nav + prev + next;
+  }
+
+  function renderMenu() {
+    const items = [`<button type="button" class="rp-mi" role="menuitem" data-act="copy">${icon("copy")}<span>${copied ? "コピーしました" : "棋譜をコピー"}</span></button>`];
+    if (an && !running) items.push(`<button type="button" class="rp-mi" role="menuitem" data-act="reanalyze"><span>解析を消してやり直す</span></button>`);
+    R("menu").innerHTML = `<button type="button" class="rp-menubtn" data-act="menu" aria-haspopup="true" aria-expanded="${menuOpen}" aria-label="メニュー">${icon("menu")}</button>${menuOpen ? `<div class="rp-menu" role="menu">${items.join("")}</div>` : ""}`;
   }
 
   function renderGraph() {
     const el = R("graph");
     el._g = null;
-    // 「解析を消してやり直す」は広い画面では見出しの右、狭い画面では棋譜タブの下
-    R("headact").innerHTML = an && !running ? `<button type="button" class="ghost tiny only-wide" data-act="reanalyze">解析を消してやり直す</button>` : "";
+    renderMenu();
     if (running) {
-      el.innerHTML = `<div class="rp-gbox"><p class="msg info" data-prog aria-live="polite">${esc(running.text)}</p>
+      el.innerHTML = `<p class="t-sub" data-prog aria-live="polite">${esc(running.text)}</p>
         <div class="prog-bar"><i style="width:${(running.done / running.total) * 100}%"></i></div>
-        <button type="button" class="tiny" data-act="cancel">やめる</button></div>`;
+        <button type="button" class="btn" data-act="cancel">やめる</button>`;
       return;
     }
     if (!an) {
-      el.innerHTML = `<div class="rp-gbox">${errMsg ? `<p class="msg ng">${esc(errMsg)}</p>` : ""}
-        <p class="note">解析すると、評価値のグラフと悪手の一覧が表示されます。</p>
-        <button type="button" class="primary" data-act="analyze">この対局を解析する（${esc(analyzeTimeText())}）</button></div>`;
+      el.innerHTML = `${errMsg ? `<p class="msg ng">${esc(errMsg)}</p>` : ""}
+        <p class="t-sub rp-lead">解析すると、評価値のグラフと悪手の一覧が出ます。</p>
+        <button type="button" class="btn-primary rp-analyze" data-act="analyze">この対局を解析する</button>
+        <p class="t-note">${esc(analyzeTimeText())}ほどかかります</p>`;
       return;
     }
     // 各局面のあなたから見た評価値（グラフと局面パネルはこの値。候補手の読みとは別）
@@ -255,9 +265,14 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     const rates = scores.map((v) => evalRatio(v));
     const dots = an.moves.filter((m) => m.color === me && m.grade);
     const oppDots = an.moves.filter((m) => m.color !== me && m.grade);
-    const g = graphGeom(wide, steps.length);
+    const cs = getComputedStyle(el);
+    const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const g = graphGeom(w, steps.length);
+    graphW = g.GW;
+    const draw = !graphDrawn;
+    graphDrawn = true;
     const accLabel = nodesLabel(rec.analysis.nodes);
-    el.innerHTML = graphSvg(g, rates, dots, oppDots, wide) + (accLabel ? `<p class="note acc-note">解析の精度: ${esc(accLabel)}</p>` : "");
+    el.innerHTML = graphSvg(g, rates, dots, oppDots, draw) + (accLabel ? `<p class="t-note rp-acc">解析の精度: ${esc(accLabel)}</p>` : "");
     el._g = { g, rates, scores, dots };
     updateCursor();
   }
@@ -273,17 +288,18 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     const left = p < g.n / 2;
     c.innerHTML = `<line class="wg-cur ${vs.branch ? "var" : ""}" x1="${x}" x2="${x}" y1="${g.GT}" y2="${g.GH - g.GB}"/>
       ${r == null ? "" : `<circle class="wg-now" cx="${x}" cy="${g.gy(r)}" r="4"/>`}
-      <text class="wg-lab" x="${left ? x + 5 : x - 5}" y="${g.GT + 9}" text-anchor="${left ? "start" : "end"}">${esc(label)}</text>`;
+      <text class="wg-lab" x="${left ? x + 6 : x - 6}" y="${g.GT + 13}" text-anchor="${left ? "start" : "end"}">${esc(label)}</text>`;
   }
 
   function renderInfo() {
     const key = toSfen(lv.pos);
     const parts = evalParts(yourScore(scoreNow(), lv.pos.turn, me));
     const wait = parts.main === "—" && reading === key;
-    const where = vs.branch ? `変化 ${vs.branch.i}手目 ${lv.text}` : vs.ply ? `${vs.ply}手目 ${lv.text}` : "初期局面";
+    const where = vs.branch ? `変化${vs.branch.i}手目 ${kifSpan(lv.text)}` : vs.ply ? `${vs.ply}手目 ${kifSpan(lv.text)}` : "初期局面";
     const turnName = lv.pos.turn === me ? "あなたの番" : "相手の番";
-    const evHtml = parts.mate ? `<strong class="ev-main mate">${esc(parts.main)}</strong>`
-      : `<strong class="ev-main">${wait ? "評価を読んでいます…" : parts.main === "—" ? "評価なし" : `評価値 ${esc(parts.main)}`}</strong>`;
+    const evHtml = parts.mate ? `<strong class="t-h rp-ev">${esc(parts.main)}</strong>`
+      : parts.main === "—" ? `<span class="t-sub">${wait ? "読んでいます…" : "なし"}</span>`
+        : `<strong class="t-num-20 rp-ev">${esc(parts.main)}</strong>`;
     let mist = "";
     const m = mistakeNow();
     if (m) {
@@ -292,13 +308,14 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
       const reason = reasonOf(m);
       const me2 = moveEvals(ev, ply);
       const canBest = !!ev[ply]?.pv?.length, canAfter = !!ev[ply + 1]?.pv?.length;
-      mist = `<div class="rp-mist-note"><p class="reason-note"><span class="badge ${GRADE_CLASS[m.grade]}">${m.grade}</span>
-          次の ${esc(steps[ply].kif)} で評価値 ${esc(evalChange(me2.before, me2.after))}${reason ? `。${esc(reason)}` : ""}</p>
-        <p class="rp-mv">指した手 <b class="c-played">${esc(steps[ply].kif)}</b>（橙の矢印）／最善 <b class="c-best">${b ? esc(b.text) : "なし"}</b>（青の矢印）</p>
-        ${canBest || canAfter ? `<div class="pv-btns">${canBest ? `<button type="button" class="tiny" data-act="pv-best">最善手の読み筋</button>` : ""}
-          ${canAfter ? `<button type="button" class="tiny" data-act="pv-after">あなたの手のあとの相手の狙い</button>` : ""}</div>` : `<p class="note">読み筋は再解析すると見られます。</p>`}</div>`;
+      mist = `<div class="rp-explain"><span class="badge ${BADGE_CLASS[m.grade]} rp-grade">${m.grade}</span>
+        <p class="t-h rp-ex-move"><span class="t-kifu nb">${esc(kd(strip(steps[ply].kif)))}</span><span class="rp-ex-ev nb">${esc(evalChange(me2.before, me2.after))}</span></p>
+        ${reason ? `<p class="t-body rp-ex-reason">${kifuInline(reason)}</p>` : ""}
+        <p class="t-sub rp-ex-best">最善 <b class="t-kifu nb">${b ? esc(kd(b.text)) : "なし"}</b>${b ? `<span class="nb">（盤の青い矢印）</span>` : ""}</p>
+        ${canBest || canAfter ? `<div class="rp-pvbtns">${canBest ? `<button type="button" class="btn-text" data-act="pv-best">最善手の読み筋</button>` : ""}
+          ${canAfter ? `<button type="button" class="btn-text" data-act="pv-after">相手の狙いを見る</button>` : ""}</div>` : `<p class="t-note">読み筋は再解析すると見られます。</p>`}</div>`;
     }
-    R("info").innerHTML = `<p class="rp-eval">${evHtml}<span class="rp-where${vs.branch ? " var" : ""}">${esc(where)}・${turnName}</span></p>${mist}`;
+    R("info").innerHTML = `<p class="rp-eval"><span class="t-note">評価値</span>${evHtml}<span class="rp-where t-sub${vs.branch ? " var" : ""}"><span class="nb">${where}</span><span class="nb">${turnName}</span></span></p>${mist}`;
   }
 
   function renderCands() {
@@ -309,9 +326,9 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     let body = "";
     const rows = candRows();
     const busy = reading === key || (!!candTimer && !cands.has(key));
-    if (ended) body = `<p class="note">詰みの局面です。</p>`;
-    else if (!canEngine) body = `<p class="note">この環境では候補手を出せません。</p>`;
-    else if (failed.has(key)) body = `<p class="msg ng">${esc(failed.get(key))}</p><button type="button" class="tiny" data-act="retry-cand">もう一度読む</button>`;
+    if (ended) body = `<p class="t-sub">詰みの局面です。</p>`;
+    else if (!canEngine) body = `<p class="t-sub">この環境では候補手を出せません。</p>`;
+    else if (failed.has(key)) body = `<p class="msg ng">${esc(failed.get(key))}</p><button type="button" class="btn" data-act="retry-cand">もう一度読む</button>`;
     else {
       if (rows.length) shown = rows;
       const use = rows.length ? rows : shown;
@@ -321,10 +338,10 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
         const r = use[i];
         if (!r) return `<li class="empty"></li>`;
         return `<li class="${candSel === r.rank && !dim ? "sel" : ""}"><button type="button" data-cand="${r.rank}" ${dim ? "disabled" : ""}>
-          <span class="c-top"><i>${r.rank}</i><b>${esc(r.text)}</b><span class="c-ev">${esc(r.main)}</span>
-            <span class="c-diff">${r.rank > 1 ? esc(r.diffText) : ""}</span>
-            ${!dim && mainUsi && r.usi === mainUsi ? `<span class="badge info">本譜</span>` : ""}</span>
-          <span class="c-pv">${esc(pvTail(r, 4))}</span></button></li>`;
+          <span class="c-top"><i>${r.rank}</i><b class="t-kifu c-move">${esc(kd(r.text))}</b>
+            ${!dim && mainUsi && r.usi === mainUsi ? `<span class="badge info">本譜</span>` : ""}
+            <span class="c-diff">${r.rank > 1 ? esc(r.diffText) : ""}</span><span class="c-ev">${esc(evalShort(r.score))}</span></span>
+          <span class="c-pv t-kifu">${esc(kd2(pvTail(r, 4))) || "&nbsp;"}</span></button></li>`;
       }).join("")}</ol>`;
       if (rows.length && mainUsi && !rows.some((r) => r.usi === mainUsi)) {
         // 本譜の手が候補の外のときは、その手だけを候補手と同じ読み方で読んだ値（解析の値とは混ぜない）
@@ -335,16 +352,15 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
           const d = evalDiff(ps, cands.get(key).lines[0]?.score);
           tail = `${evalParts(yourScore(ps, lv.pos.turn, me)).main}${d != null ? `（最善より ${diffText(d)}）` : ""}`;
         }
-        body += `<p class="cand-main c-played">本譜 <b>${esc(steps[vs.ply].kif)}</b> ${esc(tail)}</p>`;
+        body += `<p class="t-sub cand-main">本譜 <b class="t-kifu nb">${esc(kd(steps[vs.ply].kif))}</b> ${esc(tail)}</p>`;
       }
     }
-    el.innerHTML = `<h2 class="rp-h">${title}${busy && !ended ? `<span class="reading">読み中…</span>` : ""}</h2>${body}`;
+    el.innerHTML = `<h2 class="t-h rp-h"><span>${title}</span>${busy && !ended ? `<span class="reading t-note">読み中…</span>` : ""}</h2>${body}`;
   }
 
   function renderMist() {
     const el = R("mist");
-    const old = el.querySelector(".mistakes")?.scrollTop ?? 0;
-    if (!an) { el.innerHTML = `<h2 class="rp-h">あなたの悪手</h2><p class="note">解析すると表示されます。</p>`; return; }
+    if (!an) { el.innerHTML = `<p class="t-sub">解析すると表示されます。</p>`; return; }
     const sum = summarize(an, me);
     const dots = an.moves.filter((m) => m.color === me && m.grade);
     const worst = new Set(sum.worst.map((m) => m.ply));
@@ -353,37 +369,32 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
       const b = kifOf(posAtMain(m.ply - 1), m.best, prevToAt(m.ply - 1));
       const reason = reasonOf(m);
       const me3 = moveEvals(rec.analysis.evals, m.ply - 1);
-      return `<li class="${cur === m.ply ? "cur" : ""}"><button type="button" data-go="${m.ply - 1}">
-        ${m.ply}手目 ${esc(steps[m.ply - 1].kif)}
-        <span class="badge ${GRADE_CLASS[m.grade]}">${m.grade}</span>${worst.has(m.ply) ? `<span class="badge">特に大きい</span>` : ""}
-        （評価値 ${esc(evalChange(me3.before, me3.after))}）${b ? `<span class="best">　最善 ${esc(b.text)}</span>` : ""}
-        ${reason ? `<span class="reason">${esc(reason)}</span>` : ""}</button></li>`;
+      return `<li class="${cur === m.ply ? "cur" : ""}"><button type="button" class="rp-mrow" data-go="${m.ply - 1}">
+        <span class="rp-m1"><span class="nb">${m.ply}手目 <span class="t-kifu">${esc(kd(steps[m.ply - 1].kif))}</span></span>
+          <span class="badge ${BADGE_CLASS[m.grade]}">${m.grade}</span>${worst.has(m.ply) ? `<span class="badge">特に大きい</span>` : ""}</span>
+        <span class="rp-m2 t-sub"><span class="nb">${esc(evalChange(me3.before, me3.after))}</span>${b ? `<span class="nb">最善 <span class="t-kifu">${esc(kd(b.text))}</span></span>` : ""}</span>
+        ${reason ? `<span class="rp-m3 t-sub">${kifuInline(reason)}</span>` : ""}</button></li>`;
     });
     const head = GRADES.map((g) => `${g.name}${sum.count[g.name]}`).join("・");
     const n = ctx.mistakes ? gameDrillIds(ctx.mistakes, ctx.mprogress || {}, rec.id, ctx.day).length : 0;
-    el.innerHTML = `<h2 class="rp-h rp-h-row">あなたの悪手${n ? `<button type="button" class="tiny" data-act="drill-now">今すぐ復習する（${n}問）</button>` : ""}</h2>
-      ${drillMsg ? `<p class="msg ok">${esc(drillMsg)}</p>` : ""}
-      <p class="note rp-sum">${esc(head)}</p>
-      ${items.length ? `<ul class="mistakes">${items.join("")}</ul>` : `<p class="note">目立った悪手はありませんでした。</p>`}
-      <p class="note">評価値は1局面0.3秒ほどの読みによる目安です。</p>`;
-    const ul = el.querySelector(".mistakes");
-    if (ul) ul.scrollTop = old;
+    el.innerHTML = `<div class="rp-mhead"><p class="t-note rp-sum">${esc(head)}</p>${n ? `<button type="button" class="btn" data-act="drill-now">今すぐ復習する（${n}問）</button>` : ""}</div>
+      ${drillMsg ? `<p class="t-sub rp-ok">${esc(drillMsg)}</p>` : ""}
+      ${items.length ? `<ul class="rp-mlist">${items.join("")}</ul>` : `<p class="t-sub">目立った悪手はありませんでした。</p>`}
+      <p class="t-note">評価値は1局面0.3秒ほどの読みによる目安です。</p>`;
   }
 
   function renderKif() {
     const el = R("kif");
     const varBlock = () => {
       if (!vs.branch) return "";
-      return `<div class="kif-var"><span>変化:</span>${lv.texts.map((t, i) =>
-        `<button type="button" class="${i === vs.branch.i - 1 ? "cur" : ""}" data-vi="${i + 1}">${esc(t)}</button>`).join("")}</div>`;
+      return `<div class="kif-var"><span>変化</span>${lv.texts.map((t, i) =>
+        `<button type="button" class="${i === vs.branch.i - 1 ? "cur" : ""}" data-vi="${i + 1}"><span class="t-kifu">${esc(kd(t))}</span></button>`).join("")}</div>`;
     };
     const mi = vs.ply;
-    el.innerHTML = `<h2 class="rp-h">棋譜</h2><div class="kif-list" aria-label="棋譜">${mi === 0 ? varBlock() : ""}${steps.map((s, i) =>
-      `<button type="button" class="kif-step ${i === mi - 1 ? "cur" : ""}" data-go="${i + 1}"><i>${i + 1}</i>${esc(s.kif)}</button>${i === mi - 1 ? varBlock() : ""}`).join("")}</div>
-      ${copyMsg ? `<p class="note">${esc(copyMsg)}</p>` : ""}
-      ${showText ? `<textarea class="kif-text" readonly rows="6" aria-label="KIF形式の棋譜">${esc(showText)}</textarea>` : ""}
-      <div class="actions only-narrow"><button type="button" class="tiny" data-act="copy">棋譜をコピー</button>
-        ${an ? `<button type="button" class="ghost tiny" data-act="reanalyze">解析を消してやり直す</button>` : ""}</div>`;
+    el.innerHTML = `<div class="kif-list" aria-label="棋譜">${mi === 0 ? varBlock() : ""}${steps.map((s, i) =>
+      `<button type="button" class="kif-step ${i === mi - 1 ? "cur" : ""}" data-go="${i + 1}"><i>${i + 1}</i><span class="t-kifu">${esc(kd(strip(s.kif)))}</span></button>${i === mi - 1 ? varBlock() : ""}`).join("")}</div>
+      ${copyMsg ? `<p class="t-note">${esc(copyMsg)}</p>` : ""}
+      ${showText ? `<textarea class="kif-text" readonly rows="6" aria-label="KIF形式の棋譜">${esc(showText)}</textarea>` : ""}`;
     const cur = el.querySelector(".kif-step.cur"), list = el.querySelector(".kif-list");
     if (cur && list) list.scrollTop = cur.offsetTop - list.offsetTop - list.clientHeight / 2;
     if (showText) el.querySelector(".kif-text")?.select();
@@ -391,12 +402,12 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
 
   function setTab(t) {
     tab = t;
-    app.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    app.querySelectorAll("[data-tab]").forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     app.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("on", p.dataset.pane === tab));
   }
 
   function refreshAll() {
-    renderBoard(); renderBand(); renderCtl(); updateCursor(); renderInfo(); renderCands(); renderMist(); renderKif();
+    renderBoard(); renderBand(); renderCtl(); renderMenu(); updateCursor(); renderInfo(); renderCands(); renderMist(); renderKif();
     setTab(tab);
     ensureCands();
   }
@@ -531,7 +542,7 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
       if (r && r.found) setTimeout(() => { drillMsg = ""; if (alive()) renderMist(); }, 5000);
       if (r && r.found) drillMsg = r.added ? `この対局の悪手 ${r.found} 問をドリルに追加しました` : replace ? `この対局の悪手 ${r.found} 問を、ドリルに反映しました` : `この対局の悪手 ${r.found} 問は、ドリルに追加済みです`;
     }
-    if (alive()) { calc(); if (mistakeNow()) tab = "cands"; renderGraph(); refreshAll(); }
+    if (alive()) { calc(); renderGraph(); refreshAll(); }
   }
 
   // ---- 操作 ----
@@ -542,6 +553,7 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     app.onclick = app.onpointerdown = app.onpointermove = app.onpointerup = app.onpointercancel = null;
     app.onmouseover = null;
     document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", onResize);
     mq.removeEventListener?.("change", onMq);
     fn();
   }
@@ -585,7 +597,7 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
     else if (k >= "1" && k <= "4") playCand(Number(k));
     else if (k === " ") togglePv();
     else if (k === "Escape") {
-      if (pv.active()) { pv.stop(true); renderBoard(); renderBand(); } else if (vs.branch) apply(V.backToMain(vs)); else used = false;
+      if (menuOpen) { menuOpen = false; renderMenu(); } else if (pv.active()) { pv.stop(true); renderBoard(); renderBand(); } else if (vs.branch) apply(V.backToMain(vs)); else used = false;
     } else used = false;
     if (used) e.preventDefault();
   }
@@ -634,14 +646,23 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
   function onMq() {
     if (!alive()) { mq.removeEventListener?.("change", onMq); return; }
     wide = mq.matches;
-    renderGraph();
+    onResize();
+  }
+  // 画面の幅が変わったら、グラフの幅を合わせて描き直す（高さは120px のまま）
+  function onResize() {
+    if (!alive()) { window.removeEventListener("resize", onResize); return; }
+    const el = R("graph"), cs = getComputedStyle(el);
+    const w = Math.round(el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+    if (an && !running && w > 0 && Math.abs(w - graphW) > 2) renderGraph();
   }
   mq.addEventListener?.("change", onMq);
+  window.addEventListener("resize", onResize);
   document.addEventListener("keydown", onKey);
 
   async function handler(e) {
     if (e.target.closest("svg.wgraph")) return; // グラフは pointerdown で処理済み
     if (repFired) { repFired = false; return; }  // 長押しの連続送りのあとのクリックは無視
+    if (menuOpen && !e.target.closest(".rp-menuwrap")) { menuOpen = false; renderMenu(); } // 外を押したら「…」メニューを閉じる
     const b = e.target.closest("button");
     if (!b || !app.contains(b)) return;
     if (input.handleClick(b)) return;
@@ -667,7 +688,12 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
       case "retry-cand": failed.delete(toSfen(lv.pos)); ensureCands(); break;
       case "drill-now": leave(() => ctx.startDrill({ gameId: rec.id })); break;
       case "cancel": runId++; running = null; renderGraph(); break;
+      case "menu":
+        menuOpen = !menuOpen; renderMenu();
+        R("menu").querySelector(".rp-menubtn")?.focus();
+        break;
       case "reanalyze":
+        menuOpen = false; renderMenu();
         if (!confirm("解析結果を消して、もう一度解析しますか？")) return;
         delete rec.analysis;
         updateGame(rec);
@@ -678,10 +704,13 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
       case "copy": {
         const text = gameToKif(rec);
         const ok = await copyText(text);
-        copyMsg = ok ? "棋譜をコピーしました。" : "コピーできませんでした。下の文字をコピーしてください。";
+        copyMsg = ok ? "" : "コピーできませんでした。下の文字をコピーしてください。";
         showText = ok ? "" : text;
-        if (!ok) tab = "kif";
-        renderKif(); setTab(tab);
+        if (ok) {
+          copied = true; announce("棋譜をコピーしました");
+          setTimeout(() => { copied = false; menuOpen = false; if (alive()) renderMenu(); }, 1200);
+        } else { tab = "kif"; menuOpen = false; }
+        renderMenu(); renderKif(); setTab(tab);
         break;
       }
       default:
@@ -690,34 +719,37 @@ export function renderGameReplay(app, ctx, rec, opts = {}) {
   app.onclick = handler;
   app.onchange = null;
 
+  const backLabel = String(opts.backLabel || "一覧").replace(/^[←\s]+/, "");
+  const oppName = opponentLabel(rec).replace(/^将棋ウォーズ・相手 /, "");
+  const sd = new Date(rec.startedAt);
+  const metaText = `${me === SENTE ? "先手" : "後手"}・${RESULT_LABEL[rec.result] || ""} ${rec.moves.length}手　${sd.getMonth() + 1}/${sd.getDate()}`;
   app.innerHTML = `<div class="replay">
-    <header class="play-head rp-head">
-      <button type="button" class="ghost back" data-act="list">${esc(opts.backLabel || "← 一覧")}</button>
-      <span class="prog rp-title" title="${esc(resultText(rec))}">${me === SENTE ? "先手" : "後手"}・${esc(RESULT_LABEL[rec.result] || "")}（${rec.moves.length}手）　${esc(opponentLabel(rec).replace(/^将棋ウォーズ・相手 /, ""))}　${new Date(rec.startedAt).getMonth() + 1}/${new Date(rec.startedAt).getDate()}</span>
-      <span class="rp-headact" data-r="headact"></span>
-      <button type="button" class="ghost tiny only-wide" data-act="copy">棋譜をコピー</button>
+    <header class="topbar rp-top">
+      <button type="button" class="back" data-act="list">${icon("back")}<span>${esc(backLabel)}</span></button>
+      <div class="rp-tt"><h1 class="topbar-title" title="${esc(resultText(rec))}">${esc(oppName)}</h1><span class="rp-meta t-sub">${esc(metaText)}</span></div>
+      <div class="topbar-aside rp-menuwrap" data-r="menu"></div>
     </header>
     <div class="rp-left">
       <div class="rp-boardbox" data-r="boardbox"><div data-r="board"></div></div>
+      <div class="rp-ctl" data-r="ctl" role="toolbar" aria-label="送り"></div>
       <div class="rp-band" data-r="band"></div>
-      <div class="rp-ctl" data-r="ctl"></div>
     </div>
     <div class="rp-right">
-      <section class="rp-graph" data-r="graph"></section>
-      <section class="rp-info" data-r="info" aria-live="polite"></section>
-      <div class="rp-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="cands">候補手</button>
-        <button type="button" role="tab" data-tab="mist">悪手</button>
-        <button type="button" role="tab" data-tab="kif">棋譜</button>
+      <div class="rp-panel">
+        <section class="rp-sec rp-graph" data-r="graph"></section>
+        <section class="rp-sec rp-info" data-r="info" aria-live="polite"></section>
+        <section class="rp-sec rp-cands" data-r="cands"></section>
       </div>
-      <div class="rp-panes">
-        <section class="rp-pane" data-pane="cands" data-r="cands"></section>
+      <div class="rp-lower">
+        <div class="seg rp-tabs" role="tablist">
+          <button type="button" role="tab" data-tab="mist">あなたの悪手</button>
+          <button type="button" role="tab" data-tab="kif">棋譜</button>
+        </div>
         <section class="rp-pane" data-pane="mist" data-r="mist"></section>
         <section class="rp-pane" data-pane="kif" data-r="kif"></section>
       </div>
     </div>
-  </div>`;
-  if (mistakeNow()) tab = "cands";
+  </div>${dock("", "送り").replace('class="dock"', 'class="dock rp-dock"')}`;
   renderGraph();
   refreshAll();
   if (opts.analyze && !an) startAnalysis();

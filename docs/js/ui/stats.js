@@ -1,5 +1,5 @@
 // 傾向: 解析済みの対局をまとめて、序盤・中盤・終盤のどこで崩れやすいかを出す。未解析の対局はここでまとめて解析できる
-import { esc } from "./dom.js";
+import { esc, topbar, kifuText } from "./dom.js";
 import { renderGameReplay } from "./replay.js";
 import { loadGames, updateGame } from "../game/storage.js";
 import { analyzeGame } from "../engine/analyzer.js";
@@ -11,23 +11,25 @@ import { evalChange } from "../game/candidates.js";
 
 const MIN_GAMES = 3;   // これ未満なら結論を出さない
 const RECENT = 20;     // 「直近」の局数
-const SOURCES = [["all", "すべて"], ["cpu", "CPU戦"], ["wars", "将棋ウォーズ"]];
-const RANGES = [["recent", `直近${RECENT}局`], ["all", "すべて"]];
+const SOURCES = [["all", "すべて"], ["cpu", "CPU戦"], ["wars", "ウォーズ"]];
+const RANGES = [["recent", `直近${RECENT}局`], ["all", "全期間"]];
 // 崩れやすい区分に応じた次の練習の提案
 const SUGGEST = {
-  "序盤": { text: "序盤で失いやすいので、定跡ドリルを優先しましょう", act: "joseki", label: "今日の定跡を始める" },
-  "中盤": { text: "中盤の悪手が多いので、悪手ドリルで同じ形を復習しましょう", act: "drill", label: "悪手ドリルを始める" },
-  "終盤": { text: "終盤で失いやすいので、詰将棋を多めに（3手詰）", act: "tsume3", label: "3手詰を解く" },
+  "序盤": { text: "序盤の悪手を定跡ドリルで復習", act: "joseki", label: "今日の定跡を始める" },
+  "中盤": { text: "中盤の悪手を悪手ドリルで復習", act: "drill", label: "悪手ドリルを始める" },
+  "終盤": { text: "終盤の悪手を3手詰で復習", act: "tsume3", label: "3手詰を解く" },
 };
-const PHASE_CLASS = { "序盤": "p-open", "中盤": "p-mid", "終盤": "p-end" };
 
 const isWars = (rec) => rec.source === "wars";
 const srcName = (rec) => (isWars(rec) ? "ウォーズ" : "CPU戦");
 const dateText = (rec) => {
   const d = new Date(rec.startedAt);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getMonth() + 1}月${d.getDate()}日`;
+  return Number.isNaN(d.getTime()) ? "" : `${d.getMonth() + 1}/${d.getDate()}`;
 };
+const pct0 = (r) => (r == null ? "–" : `${Math.round(r * 100)}%`);
 const pct1 = (r) => (r == null ? "–" : `${(r * 100).toFixed(1)}%`);
+// 1局あたりの回数: 整数ならそのまま（1局だけのとき「4.0」と出さない）、そうでなければ小数1桁
+const count1 = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
 // ctx: { goHome(), statsView(), registerMistakes(rec) }
 export function renderStats(app, ctx) {
@@ -103,38 +105,50 @@ export function renderStats(app, ctx) {
     if (alive()) { games = loadGames(); render(); }
   }
 
-  function phaseCard(p, s) {
-    return `<div class="ph-card ${PHASE_CLASS[p]}"><h3>${p}</h3>
-      <dl>
-        <div><dt>形勢を損ねた割合</dt><dd>${s.lossShare == null ? "—" : `${Math.round(s.lossShare * 100)}%`}</dd></div>
-        <div><dt>1手あたりの平均ロス</dt><dd>${pct1(s.avgLoss)}</dd></div>
-        <div><dt>悪手/局</dt><dd>${s.perGame.toFixed(1)}</dd></div>
-        <div><dt>疑問手/局</dt><dd>${s.dubiousPerGame.toFixed(1)}</dd></div>
-        <div><dt>自分の手</dt><dd>${s.moves}</dd></div>
-      </dl></div>`;
+  // 区分ごとの数字の表。行: 平均ロス・悪手・疑問手・自分の手 / 列: 序盤・中盤・終盤。いちばん崩れやすい列だけ朱
+  function tableHtml(st, weak) {
+    const rows = [
+      ["平均ロス", (s) => pct1(s.avgLoss)],
+      ["悪手", (s) => count1(s.perGame)],
+      ["疑問手", (s) => count1(s.dubiousPerGame)],
+      ["自分の手", (s) => String(s.moves)],
+    ];
+    const cls = (p) => (weak && weak.phase === p ? " worst" : "");
+    return `<table class="phase-table">
+      <thead><tr><th scope="col"></th>${PHASES.map((p) => `<th scope="col" class="${cls(p).trim()}">${p}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([name, f]) => `<tr><th scope="row">${name}</th>${PHASES.map((p) => `<td class="t-num-20${cls(p)}">${f(st.byPhase[p])}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>
+    <p class="t-note">平均ロスは1手あたり。悪手と疑問手は1局あたりの回数。</p>`;
   }
 
-  function barsHtml(st) {
+  // 棒グラフ。棒の数字は整数（見出しと同じ丸め）。いちばん崩れやすい棒の数字は朱
+  function barsHtml(st, weak) {
     const max = Math.max(0.01, ...PHASES.map((p) => st.byPhase[p].lossShare ?? 0));
     return `<div class="ph-bars" role="img" aria-label="形勢を損ねた分を、どの区分で損ねたかの割合">${PHASES.map((p) => {
       const v = st.byPhase[p].lossShare;
+      const isWeak = weak && weak.phase === p;
       return `<div class="ph-bar"><span class="ph-name">${p}</span>
-        <span class="ph-track"><i class="${PHASE_CLASS[p]}" style="width:${v == null ? 0 : Math.max(2, (v / max) * 100)}%"></i></span>
-        <span class="ph-val">${pct1(v)}</span></div>`;
+        <span class="ph-track"><i class="${isWeak ? "worst" : ""}" style="width:${v == null ? 0 : Math.max(2, (v / max) * 100)}%"></i></span>
+        <span class="ph-val${isWeak ? " worst" : ""}">${pct0(v)}</span></div>`;
     }).join("")}</div>`;
   }
 
+  // 大きかった悪手。2行の行（1行目: 日付・種類・手数・手＋札 / 2行目: 評価値の変化）。空の区分は見出しごと出さない
   function worstHtml(st) {
-    return PHASES.map((p) => {
+    const groups = PHASES.map((p) => {
       const items = st.byPhase[p].worst.map((w) => {
         const rec = games.find((g) => g.id === w.gameId);
         if (!rec) return "";
-        return `<li><button type="button" data-game="${esc(w.gameId)}" data-ply="${w.ply}">
-          ${esc(dateText(rec))} ${srcName(rec)} ${w.ply}手目 ${esc(kifOf(rec, w.ply))}
-          <span class="badge ${w.grade === "大悪手" ? "g-big" : "g-bad"}">${w.grade}</span> 評価値 ${esc(evalChange(w.before, w.after))}</button></li>`;
+        const ev = evalChange(w.before, w.after);
+        return `<li><button type="button" class="row-link" data-game="${esc(w.gameId)}" data-ply="${w.ply}">
+          <span class="rl-body">
+            <span class="rl-title"><span class="nb">${esc(dateText(rec))}</span> <span class="nb">${srcName(rec)}</span> <span class="nb">${w.ply}手目</span> <span class="nb t-kifu">${esc(kifuText(kifOf(rec, w.ply)))}</span><span class="badge accent">${w.grade}</span></span>
+            ${ev ? `<span class="rl-meta">評価値 <span class="nb">${esc(ev)}</span></span>` : ""}
+          </span></button></li>`;
       }).join("");
-      return `<h3>${p}</h3>${items ? `<ul class="mistakes">${items}</ul>` : `<p class="note">この区分に大きな悪手はありません。</p>`}`;
+      return items ? `<h3 class="sub-h">${p}</h3><ul class="row-list">${items}</ul>` : "";
     }).join("");
+    return groups || `<p class="t-sub">大きな悪手はありません。</p>`;
   }
 
   function render() {
@@ -142,42 +156,46 @@ export function renderStats(app, ctx) {
     const done = list.filter(validAnalysis);
     const todo = list.filter((g) => g.moves.length && !validAnalysis(g));
     const st = phaseStats(list);
-    const weak = st.games >= MIN_GAMES ? weakestPhase(st) : null;
-    let headline;
-    if (st.games < MIN_GAMES) headline = "もう少し対局を解析すると傾向が出ます";
-    else if (!weak) headline = "区分ごとの手の数が足りず、まだ比べられません";
-    else headline = `いちばん崩れやすいのは ${weak.phase}（${weak.reason}）`;
+    const weak = st.games >= 1 ? weakestPhase(st) : null; // 1局でも見出しは出す（3局未満は参考値）
+    const rough = st.games < MIN_GAMES;
     const seg = (name, items, cur) => `<div class="seg" role="group" aria-label="${name === "source" ? "対局の種類" : "期間"}">${items.map(([v, t]) =>
       `<button type="button" class="${v === cur ? "on" : ""}" data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join("")}</div>`;
     const progress = running
-      ? `<p class="msg info" data-prog aria-live="polite">${esc(running.text)}</p>
+      ? `<p class="t-body" data-prog aria-live="polite">${esc(running.text)}</p>
          <div class="prog-bar"><i style="width:${(running.done / running.total) * 100}%"></i></div>
-         <button type="button" data-act="cancel">やめる</button>`
+         <button type="button" class="btn-text" data-act="cancel">やめる</button>`
       : todo.length
-        ? `<button type="button" class="primary wide" data-act="batch">未解析の${todo.length}局をまとめて解析（1局30秒〜1分）</button>`
-        : `<p class="note">未解析の対局はありません。</p>`;
-    app.innerHTML = `
-      <header class="play-head">
-        <button type="button" class="ghost back" data-act="home">← ホーム</button>
-        <span class="prog">傾向（解析済み ${done.length}局）</span>
-      </header>
-      <section class="card">
-        ${seg("source", SOURCES, source)}
-        ${seg("range", RANGES, range)}
-        <p class="stat-headline ${weak ? "" : "muted"}" aria-live="polite">${esc(headline)}</p>
-        ${weak && SUGGEST[weak.phase] ? `<div class="next-step"><p>${esc(SUGGEST[weak.phase].text)}</p>
-          <button type="button" class="primary wide" data-act="${SUGGEST[weak.phase].act}">${SUGGEST[weak.phase].label}</button></div>` : ""}
-        ${st.games ? `<div class="ph-cards">${PHASES.map((p) => phaseCard(p, st.byPhase[p])).join("")}</div>
-          <h3>形勢を損ねたのは、どこか</h3>${barsHtml(st)}` : ""}
+        ? `<button type="button" class="btn w-full" data-act="batch">未解析の${todo.length}局をまとめて解析</button>
+           <p class="t-note">1局30秒〜1分かかります。</p>`
+        : `<p class="t-sub">未解析の対局はありません。</p>`;
+    let head = "";
+    if (weak) {
+      const s = st.byPhase[weak.phase];
+      head = `<p class="t-note stat-lead">形勢を損ねた割合がいちばん多いのは</p>
+        <p class="t-num stat-hero">${weak.phase} <span class="nb">${Math.round((s.lossShare ?? 0) * 100)}%</span></p>
+        ${rough ? `<p class="t-note stat-rough">${st.games}局だけの参考値。${MIN_GAMES}局たまると傾向になります</p>` : ""}
+        ${SUGGEST[weak.phase] ? `<p class="t-sub stat-line" aria-live="polite">${esc(SUGGEST[weak.phase].text)}</p>
+          <button type="button" class="btn" data-act="${SUGGEST[weak.phase].act}">${SUGGEST[weak.phase].label}</button>` : ""}`;
+    } else {
+      head = `<p class="t-note" aria-live="polite">${st.games ? "区分ごとの手の数が足りず、まだ比べられません。" : "解析した対局がまだありません。解析すると、ここに傾向が出ます。"}</p>`;
+    }
+    app.innerHTML = `<div class="stats-screen">
+      ${topbar({ back: { label: "ホーム", act: "home" }, title: "傾向", aside: `<span class="nb">解析済み ${done.length}局</span>` })}
+      <div class="seg-row">${seg("source", SOURCES, source)}${seg("range", RANGES, range)}</div>
+      <section class="blk stat-main">
+        ${head}
+        ${st.games ? `<div class="stat-chart">${barsHtml(st, weak)}</div>
+          ${tableHtml(st, weak)}` : ""}
       </section>
-      ${st.games ? `<section class="card"><h2>大きかった悪手</h2>${worstHtml(st)}
-        <p class="note">押すと、その手の局面で対局を再生します。</p></section>` : ""}
-      <section class="card"><h2>まとめて解析</h2>
-        ${msg ? `<p class="msg ok">${esc(msg)}</p>` : ""}${progress}</section>
-      <details class="card more"><summary>数え方の注記</summary>
-        <p class="note">評価値は1局面0.3秒ほどの読みによる目安です。区分の決め方: 序盤は最初に駒が取られる手まで（40手を超えたら中盤）。
+      ${st.games ? `<section class="blk"><h2 class="t-h blk-h">大きかった悪手</h2>${worstHtml(st)}
+        <p class="t-note">押すと、その手の局面で対局を再生します。</p></section>` : ""}
+      <section class="blk"><h2 class="t-h blk-h">まとめて解析</h2>
+        ${msg ? `<p class="t-body">${esc(msg)}</p>` : ""}${progress}</section>
+      <details class="fold"><summary>数え方</summary>
+        <p class="t-note">評価値は1局面0.3秒ほどの読みによる目安です。区分の決め方: 序盤は最初に駒が取られる手まで（40手を超えたら中盤）。
         終盤は、序盤が終わったあとで最初に王手がかかった手から後ろすべて。中盤はその間。
-        あなたの手だけを集計し、悪手は悪手と大悪手（勝ちやすさが15ポイント以上下がった手。同じ評価値の落ち幅でも、互角のときのほうが大きく数えます）、疑問手は8ポイント以上です。</p></details>`;
+        あなたの手だけを集計し、悪手は悪手と大悪手（勝ちやすさが15ポイント以上下がった手。同じ評価値の落ち幅でも、互角のときのほうが大きく数えます）、疑問手は8ポイント以上です。</p></details>
+    </div>`;
   }
 
   function handler(e) {
@@ -192,7 +210,7 @@ export function renderStats(app, ctx) {
       app.onclick = null;
       renderGameReplay(app, ctx, rec, {
         focusPly: Number(b.dataset.ply),
-        backLabel: "← 傾向",
+        backLabel: "傾向",
         onBack: () => ctx.statsView(),
       });
       window.scrollTo(0, 0);

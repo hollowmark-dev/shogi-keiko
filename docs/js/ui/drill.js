@@ -13,7 +13,12 @@ import { buildMistakeSession, playedDateLabel, gradeMistake, isAltCorrect } from
 import { pvLine, hintText } from "../game/blunder.js";
 import { boardHtml, lastOf, marksOf } from "./board.js";
 import { createMoveInput } from "./board-input.js";
-import { esc, announce } from "./dom.js";
+import { esc, announce, topbar, dock, kifuText as kd } from "./dom.js";
+import { icon } from "./icons.js";
+import { progressBar, kifuInline, question, endScreen } from "./practice-parts.js";
+
+// 「ホーム」へ戻る帯
+const head = (aside) => topbar({ back: { label: "ホーム", act: "home", aria: "ホームへ戻る" }, title: "悪手ドリル", aside: aside ? esc(aside) : "" });
 
 // 出してから、この間は「答えを見る」「ヒント」などを無視する（ms）
 const READY_MS = 400;
@@ -40,19 +45,19 @@ export function startDrill(app, ctx, opts = {}) {
 
   if (!ids.length) {
     app.onclick = (e) => { if (e.target.closest("[data-act=home]")) { app.onclick = null; ctx.goHome(); } };
-    app.innerHTML = `
-      <section class="card result">
-        <h2>悪手ドリル</h2>
-        <p>${ctx.mistakes.length ? "今日出せる問題はもうありません。また明日、復習の期限が来ます。" : "まだ問題がありません。CPUと対局して解析すると、悪手がここに問題として入ります。"}</p>
-        <button type="button" class="primary" data-act="home">ホームへ</button>
-      </section>`;
+    app.innerHTML = `${head("")}
+      <section class="dr-end">
+        <h2 class="t-h">${ctx.mistakes.length ? "今日の問題は終わりです" : "まだ問題がありません"}</h2>
+        <p class="t-sub">${ctx.mistakes.length ? "また明日、復習の期限が来ます。" : "CPUと対局して解析すると、悪手がここに問題として入ります。"}</p>
+      </section>
+      ${dock(`<button type="button" class="btn-primary" data-act="home">ホームへ</button>`)}`;
     return;
   }
 
   // USI の手を、その局面での日本語表記と内部形式にする
   function kifOf(pos, usi, prevTo) {
     const m = usi ? usiToMove(pos, usi) : null;
-    return m && typeof m === "object" ? { m, text: moveToKif(pos, m, prevTo) } : null;
+    return m && typeof m === "object" ? { m, text: moveToKif(pos, m, prevTo).replace(/　/g, "") } : null;
   }
 
   function load() {
@@ -118,6 +123,7 @@ export function startDrill(app, ctx, opts = {}) {
 
   // 正解のとき。kind: "exact"（最善手）| "alt"（それも正解）
   function solved(kind) {
+    st.stampSq = (st.mine?.m ?? st.best?.m)?.to ?? null; // 正解のマス（自分が指した手の移動先。答えを見た場合は出さない）
     const base = kind === "exact" ? "最善手です。" : `それも正解です（最善は ${st.best ? st.best.text : "なし"}）。`;
     if (st.attempt === 1) finishJudge("wrong", "できました（明日もう一度出ます）。", "ok", "やり直しで正解");
     else if (st.hints > 0) finishJudge("hint", `ヒントあり正解。${base}`, "ok", "ヒントあり");
@@ -227,17 +233,16 @@ export function startDrill(app, ctx, opts = {}) {
     finished = true;
     readyAt = Date.now() + READY_MS; // 「結果を見る」のダブルタップで、結果を飛ばしてホームへ戻らないように
     const ok = results.filter((r) => r.correct).length;
-    app.innerHTML = `
-      <section class="card result">
-        <h2>悪手ドリル　おわり</h2>
-        <p class="big">${ok} / ${results.length} 問 正解</p>
-        <p>間違えた問題は明日もう一度出ます。正解を重ねると、間隔を空けて出ます。今日のメニューの「振り返り」にチェックを付けました。</p>
-        <ul class="res-list">${results.map((r) => {
+    app.innerHTML = `${head("")}
+      ${endScreen({
+        kicker: "おわり", ok, n: results.length, unit: "問 正解",
+        note: "間違えた問題は明日もう一度出ます。",
+        rows: results.map((r) => {
           const p = byId[r.id];
-          return `<li class="${r.correct ? "ok" : "ng"}">${r.correct ? "○" : "×"} ${esc(playedDateLabel(p.playedAt))}の対局 ${p.ply}手目${r.note ? `（${esc(r.note)}）` : ""}</li>`;
-        }).join("")}</ul>
-        <button type="button" class="primary" data-act="home">ホームへ</button>
-      </section>`;
+          return { ok: r.correct, html: `${esc(playedDateLabel(p.playedAt))}の対局　<span class="nb">${p.ply}手目</span>${r.note ? `<span class="t-sub">　${esc(r.note)}</span>` : ""}` };
+        }),
+      })}
+      ${dock(`<button type="button" class="btn-primary" data-act="home">ホームへ</button>`)}`;
     announce(`${results.length}問中${ok}問正解`);
   }
 
@@ -253,49 +258,58 @@ export function startDrill(app, ctx, opts = {}) {
       last = ls ? lastOf(ls.move) : null;
       marks = null; interactive = false;
       pvHtml = `<div class="pv-box" role="group" aria-label="読み筋の再生">
-        <p class="pv-run" aria-live="polite"><strong>最善手の読み筋</strong>　${shown.map((s) => esc(s.text)).join("　") || "…"}</p>
-        <div class="actions"><button type="button" data-act="pv-stop" ${st.pvp.timer ? "" : "disabled"}>止める</button>
-          <button type="button" data-act="pv-reset">元に戻す</button></div></div>`;
+        <p class="pv-run" aria-live="polite"><strong class="t-kifu">最善手の読み筋</strong>　${shown.map((s) => `<span class="t-kifu nb">${esc(kd(s.text))}</span>`).join("　") || "…"}</p>
+        <div class="pv-btns"><button type="button" class="btn" data-act="pv-stop" ${st.pvp.timer ? "" : "disabled"}>止める</button>
+          <button type="button" class="btn" data-act="pv-reset">元に戻す</button></div></div>`;
     }
     const view = { pos: bpos, ...input.viewProps(), last, marks, me: st.me, interactive };
+    // 下の帯: ヒント（枠）・答えを見る（文字だけ）・もう一度・次へ
     const buttons = [];
     if (st.phase === "play") {
-      if (st.hints < 2) buttons.push(`<button type="button" data-act="hint">ヒント${st.hints ? `（あと${2 - st.hints}回）` : ""}</button>`);
-      buttons.push(`<button type="button" class="ghost" data-act="giveup">答えを見る</button>`);
+      if (st.hints < 2) buttons.push(`<button type="button" class="btn" data-act="hint">${icon("hint")}<span>ヒント${st.hints ? `（あと${2 - st.hints}回）` : ""}</span></button>`);
+      buttons.push(`<button type="button" class="btn-text" data-act="giveup">答えを見る</button>`);
     }
     if (st.phase === "retry") {
-      buttons.push(`<button type="button" class="primary" data-act="retry">もう一度</button>`);
-      buttons.push(`<button type="button" class="ghost" data-act="giveup">答えを見る</button>`);
+      buttons.push(`<button type="button" class="btn-primary" data-act="retry">もう一度</button>`);
+      buttons.push(`<button type="button" class="btn-text" data-act="giveup">答えを見る</button>`);
     }
     if (st.phase === "done") {
-      if (!st.pvp && p.pv?.length) buttons.push(`<button type="button" data-act="pv-best">最善手の読み筋を見る</button>`);
-      buttons.push(`<button type="button" class="primary" data-act="next">${idx + 1 >= ids.length ? "結果を見る" : "次へ"}</button>`);
+      if (!st.pvp && p.pv?.length) buttons.push(`<button type="button" class="btn" data-act="pv-best">読み筋を見る</button>`);
+      buttons.push(`<button type="button" class="btn-primary" data-act="next">${idx + 1 >= ids.length ? "結果を見る" : "次へ"}</button>`);
     }
     const date = playedDateLabel(p.playedAt);
-    const played = st.played ? esc(st.played.text) : "（不明）";
+    const played = st.played ? esc(kd(st.played.text)) : "（不明）";
     const chg = p.evBefore != null || p.evAfter != null ? evalChange(p.evBefore, p.evAfter) : "";
-    const detail = st.phase === "done" ? `
-      <div class="explain"><ul>
-        <li>対局で指した手: <strong>${played}</strong>（${chg ? `評価値 ${esc(chg)}・` : ""}${esc(p.grade)}）</li>
-        ${p.reason ? `<li class="reason">${esc(p.reason)}</li>` : ""}
-        ${st.mine && st.mine.text !== (st.played && st.played.text) ? `<li>今回指した手: <strong>${esc(st.mine.text)}</strong></li>` : ""}
-        <li>最善: <strong>${st.best ? esc(st.best.text) : "なし"}</strong>（青い枠）</li></ul>
-        ${p.pv?.length ? "" : `<p class="note">読み筋は、この対局を再解析すると見られます。</p>`}</div>` : "";
-    const hints = st.hintLines.length ? `<p class="hint-note">ヒント: ${st.hintLines.map(esc).join("　→　")}</p>` : "";
-    app.innerHTML = `
-      <header class="play-head">
-        <button type="button" class="ghost back" data-act="home" aria-label="ホームへ戻る">← ホーム</button>
-        <span class="prog">悪手ドリル　${idx + 1} / ${ids.length}${st.attempt ? "　やり直し" : ""}</span>
-      </header>
-      <p class="task">${date ? `${esc(date)}の` : ""}対局・<strong>${p.ply}手目</strong>（あなたの番）。この局面でいちばん良い手は？</p>
-      ${canEngine ? "" : `<p class="note">このブラウザではエンジンが使えないため、最善手と同じ手だけを正解にしています。</p>`}
-      ${boardHtml(view)}
-      ${input.promoHtml()}
-      ${hints}
-      <p class="msg ${st.msgType}" aria-live="polite">${esc(st.msg) || "&nbsp;"}</p>
-      ${detail}
-      ${pvHtml}
-      <div class="actions">${buttons.join("")}</div>`;
+    const ok = st.phase === "done" && st.msgType === "ok";
+    let detail = "";
+    if (st.phase === "done") {
+      detail = `<div class="dr-detail">
+        <p class="t-body">最善は <strong class="t-kifu nb">${st.best ? esc(kd(st.best.text)) : "なし"}</strong><span class="t-sub">（盤の青い枠）</span></p>
+        <p class="t-sub">対局で指した手 <b class="t-kifu nb">${played}</b>${chg ? `　<span class="nb">${esc(chg)}</span>` : ""}<span class="badge">${esc(p.grade)}</span></p>
+        ${p.reason ? `<p class="t-sub">${kifuInline(p.reason)}</p>` : ""}
+        ${st.mine && st.mine.text !== (st.played && st.played.text) ? `<p class="t-sub">今回指した手 <b class="t-kifu nb">${esc(kd(st.mine.text))}</b></p>` : ""}
+        ${p.pv?.length ? "" : `<p class="t-note">読み筋は、この対局を再解析すると見られます。</p>`}</div>`;
+    }
+    const hints = st.hintLines.length ? `<p class="dr-hint t-sub">ヒント　${st.hintLines.map((h) => esc(kd(h))).join("　→　")}</p>` : "";
+    const note = `${date ? `${date}の対局・` : ""}${p.ply}手目・あなたの番${st.attempt ? "・やり直し" : ""}`;
+    // 正解の朱の丸印は、正解のマスの上に重ねる（初めて出すときだけ描く。読み筋を見ている間は出さない）
+    const stampNow = ok && !st.pvp && st.stampSq != null;
+    const view2 = stampNow ? { stampSq: st.stampSq, stampDraw: !st.stamped } : {};
+    if (stampNow) st.stamped = true;
+    app.innerHTML = `${head(`${idx + 1} / ${ids.length}`)}
+      ${progressBar(idx + (st.phase === "done" ? 1 : 0), ids.length)}
+      <div class="dr-wrap">
+        ${question(note, "いちばん良い手は？", canEngine ? "" : `<p class="t-note">このブラウザではエンジンが使えないため、最善手と同じ手だけを正解にしています。</p>`)}
+        <div class="dr-stage">
+          ${boardHtml({ ...view, ...view2 })}
+          ${input.promoHtml()}
+          ${hints}
+          <p class="dr-msg ${st.msgType}" aria-live="polite"><span>${kifuInline(st.msg)}</span></p>
+          ${detail}
+          ${pvHtml}
+        </div>
+      </div>
+      ${dock(buttons.join(""), "操作")}`;
   }
 
   async function handler(e) {

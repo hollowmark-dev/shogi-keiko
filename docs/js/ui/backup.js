@@ -1,4 +1,5 @@
 // 記録のバックアップ: 書き出し（JSONファイル）と読み込み（今の記録をすべて置き換え）
+import { topbar } from "./dom.js";
 import { exportAll, importAll, validateBackup, backupFileName } from "../game/storage.js";
 
 const MAX_BYTES = 20 * 1024 * 1024; // これより大きいファイルは読まない
@@ -7,19 +8,20 @@ const MAX_BYTES = 20 * 1024 * 1024; // これより大きいファイルは読�
 export function renderBackup(app, ctx) {
   let msg = "", msgType = "";
   const html = () => `
-    <header class="play-head">
-      <button type="button" class="ghost back" data-act="home">← ホーム</button>
-      <span class="prog">記録のバックアップ</span>
-    </header>
-    <section class="card">
-      <h2>記録を書き出す</h2>
-      <p class="note">詰将棋・定跡・対局・悪手ドリルなど、この端末の記録をすべて1つのファイルに保存します。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</p>
-      <button type="button" class="primary wide" data-act="export">記録を書き出す</button>
+    ${topbar({ back: { label: "ホーム", act: "home" }, title: "バックアップ" })}
+    <section class="blk">
+      <h2 class="t-h blk-h">記録を書き出す</h2>
+      <div class="blk-body">
+        <p class="t-sub">詰将棋・定跡・対局・悪手ドリルなど、この端末の記録を1つのファイルに保存します。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</p>
+        <button type="button" class="btn-primary w-full" data-act="export">記録を書き出す</button>
+      </div>
     </section>
-    <section class="card">
-      <h2>記録を読み込む</h2>
-      <p class="note">書き出したファイルを選ぶと、今の記録をすべて置き換えます。</p>
-      <label class="field">ファイル<input type="file" accept="application/json,.json" data-file aria-label="バックアップファイル"></label>
+    <section class="blk">
+      <h2 class="t-h blk-h">記録を読み込む</h2>
+      <div class="blk-body">
+        <p class="t-sub">書き出したファイルを選ぶと、今の記録をすべて置き換えます。</p>
+        <label class="btn w-full file-btn"><span>ファイルを選んで読み込む</span><input type="file" class="sr-only" accept="application/json,.json" data-file aria-label="バックアップファイル"></label>
+      </div>
     </section>
     <p class="msg ${msgType}" aria-live="polite">${msg}</p>`;
   const render = () => { app.innerHTML = html(); };

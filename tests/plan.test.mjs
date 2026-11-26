@@ -78,3 +78,44 @@ test("markDone / isDone: 保存の形は今まで通り（auto の行は直下�
   assert.equal(isDone({ solved: 1, correct: 1, tsume: true }, "tsume"), true);
   assert.equal(isDone({ solved: 1, correct: 1 }, "review"), false);
 });
+
+test("menuMeta: 1行の補足は分・件数だけ", async () => {
+  const { menuMeta, dateLabel, MENU_NUMS } = await import("../docs/js/game/plan.js");
+  const [t, k, g, r] = MENU;
+  assert.equal(menuMeta(t, { dailyCount: 10, due: 0 }), "10分・10問");
+  assert.equal(menuMeta(t, { dailyCount: 10, due: 2 }), "10分・10問・復習2");
+  assert.equal(menuMeta(k, { josekiCount: 3 }), "5分・3本");
+  assert.equal(menuMeta(g, {}), "10分・1局");
+  assert.equal(menuMeta(r, { mistakeN: 0 }), "5分・まず対局を解析");
+  assert.equal(menuMeta(r, { mistakeN: 8, dueM: 3 }), "5分・期限3問");
+  assert.equal(menuMeta(r, { mistakeN: 8, dueM: 0 }), "5分・期限なし");
+  assert.equal(dateLabel("2026-11-26"), "11月26日");
+  assert.equal(MENU_NUMS.slice(0, 4).join(""), "一二三四");
+});
+
+import { recentDays, isPracticeDay } from "../docs/js/game/plan.js";
+
+test("recentDays: 古い日から今日まで14日。稽古した日は完了の印が1つでもある日", () => {
+  const days = {
+    "2026-11-26": { solved: 0, correct: 0, menu: { game: true } },
+    "2026-11-25": { tsume: true, menu: {} },
+    "2026-11-24": { solved: 3, correct: 1, menu: {} }, // 解いただけでは印なし
+    "2026-11-13": { joseki: true, menu: {} },        // 範囲の先頭（13日前）
+    "2026-11-14": { menu: { review: true } },        // 範囲の中
+  };
+  const r = recentDays(days, "2026-11-26");
+  assert.equal(r.length, 14);
+  assert.equal(r[0].date, "2026-11-13");
+  assert.equal(r[13].date, "2026-11-26");
+  assert.deepEqual(r.filter((d) => d.today).map((d) => d.date), ["2026-11-26"]);
+  assert.deepEqual(r.filter((d) => d.done).map((d) => d.date), ["2026-11-13", "2026-11-14", "2026-11-25", "2026-11-26"]);
+  assert.equal(r[11].done, false); // 11-24
+});
+
+test("recentDays: 月またぎ・記録なし・isPracticeDay", () => {
+  const r = recentDays({}, "2026-03-02", 5);
+  assert.deepEqual(r.map((d) => d.date), ["2026-02-26", "2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02"]);
+  assert.ok(r.every((d) => !d.done));
+  assert.equal(isPracticeDay(undefined), false);
+  assert.equal(isPracticeDay({ menu: { game: true } }), true);
+});

@@ -3,7 +3,9 @@ import { parseSfen, makeMove, sameMove } from "../engine/shogi.js";
 import { START_SFEN } from "../engine/kif.js";
 import { boardHtml, lastOf, marksOf } from "./board.js";
 import { createMoveInput } from "./board-input.js";
-import { esc, announce } from "./dom.js";
+import { esc, announce, topbar, dock, kifuText as kd } from "./dom.js";
+import { icon } from "./icons.js";
+import { progressBar, kifuInline, question, endScreen } from "./practice-parts.js";
 import { grade } from "../game/srs.js";
 import { markDone } from "../game/plan.js";
 import { meOf, drillStart, SIDE_LABEL } from "../game/joseki.js";
@@ -32,43 +34,37 @@ function statusLabel(rec, day) {
 function listIntro(chapters) {
   const sides = [...new Set(chapters.map((c) => c.side || "gote"))];
   const lead = sides.length === 1
-    ? `あなたは<strong>${SIDE_LABEL[sides[0]]}の四間飛車</strong>です（盤は${SIDE_LABEL[sides[0]]}が手前）。`
+    ? `あなたは<strong class="nb">${SIDE_LABEL[sides[0]]}の四間飛車</strong>です（盤は${SIDE_LABEL[sides[0]]}が手前）。`
     : "章ごとに、あなたの手番が変わります。";
-  return `<p class="task">${lead}相手の居飛車の作戦ごとに、応じ方を覚えます。</p>`;
+  return `<p class="t-sub jo-intro">${lead}相手の作戦ごとに応じ方を覚えます。</p>`;
 }
 
 export function renderJosekiList(app, ctx) {
   const { joseki, jprogress, day } = ctx;
   const sides = new Set(joseki.chapters.map((c) => c.side || "gote"));
   app.onchange = null;
-  app.innerHTML = `
-    <header class="play-head">
-      <button type="button" class="ghost back" data-act="home">← ホーム</button>
-      <span class="prog">四間飛車の定跡</span>
-    </header>
+  app.innerHTML = `${topbar({ back: { label: "ホーム", act: "home" }, title: "四間飛車の定跡" })}
     ${listIntro(joseki.chapters)}
-    <button type="button" class="primary wide" data-act="today">今日の定跡（${ctx.settings.josekiCount}本）</button>
+    <button type="button" class="btn-primary jo-today" data-act="today">今日の定跡（${ctx.settings.josekiCount}本）</button>
     ${joseki.chapters.map((ch) => `
-      <section class="card">
-        <h2>${esc(ch.title)}</h2>
-        ${sides.size > 1 ? `<p class="note">あなたは${SIDE_LABEL[ch.side || "gote"]}</p>` : ""}
-        <p class="note">${esc(ch.summary)}</p>
-        <ul class="lines">
+      <section class="jo-ch">
+        <h2 class="t-h">${esc(ch.title)}</h2>
+        <p class="t-note">${sides.size > 1 ? `あなたは${SIDE_LABEL[ch.side || "gote"]}。` : ""}${esc(ch.summary)}</p>
+        <ul class="row-list jo-list">
           ${ch.lines.map((l) => {
             const st = statusLabel(jprogress[l.id], day);
             const conf = CONF_LABEL[l.confidence];
-            return `<li>
-              <div class="l-name">${esc(l.name)} <span class="l-len">${l.moves.length}手</span>
-                ${conf ? `<span class="badge warn">${conf}</span>` : ""}
-                <span class="badge ${st.cls}">${st.text}</span></div>
-              <div class="l-btns">
-                <button type="button" data-learn="${l.id}">見る</button>
-                <button type="button" data-drill="${l.id}">練習</button>
+            return `<li class="jo-row">
+              <div class="jo-body"><span class="jo-name">${esc(l.name)}</span>
+                <span class="jo-meta t-note"><span class="nb">${l.moves.length}手</span>${conf ? `<span class="badge warn">${conf}</span>` : ""}<span class="badge ${st.cls}">${st.text}</span></span></div>
+              <div class="jo-btns">
+                <button type="button" class="btn" data-learn="${l.id}">見る</button>
+                <button type="button" class="btn" data-drill="${l.id}">練習</button>
               </div></li>`;
           }).join("")}
         </ul>
       </section>`).join("")}
-    <p class="note">「出典1つ」「要確認」の手順は、複数の資料で突き合わせきれていません。本や棋書で確かめながら使ってください。</p>`;
+    <p class="t-note">「出典1つ」「要確認」の手順は、複数の資料で突き合わせきれていません。本や棋書で確かめながら使ってください。</p>`;
   app.onclick = (e) => {
     const b = e.target.closest("button");
     if (!b || !app.contains(b)) return;
@@ -113,24 +109,21 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
     const pos = posAt(line, ply);
     const note = noteAt(line, ply);
     const from = Math.max(0, ply - 8);
-    const kifs = line.kif.slice(from, ply).map((k, i) => `<span class="${from + i === ply - 1 ? "cur" : ""}">${esc(k)}</span>`).join(" ");
+    const kifs = line.kif.slice(from, ply).map((k, i) => `<span class="t-kifu nb${from + i === ply - 1 ? " cur" : ""}">${esc(kd(k))}</span>`).join(" ");
     const atEnd = ply >= line.moves.length;
-    app.innerHTML = `
-      ${head(line, opts.learnOnly ? "見る" : "まず手順を見ます")}
-      ${boardHtml({ pos, last: lastAt(line, ply), interactive: false, me: meOf(line) })}
-      <p class="kif kif-run">${ply ? `${ply}手目まで　` : "初期局面　"}${kifs}</p>
-      <div class="note-box ${note ? "" : "empty"}">${note ? esc(note) : "（この手の解説はありません）"}</div>
-      ${atEnd ? `<p class="msg info">${esc(line.verdict || "")}</p>${sourcesHtml(line)}` : ""}
-      <div class="actions stepper">
-        <button type="button" data-act="first" ${ply === 0 ? "disabled" : ""}>|◀</button>
-        <button type="button" data-act="prev" ${ply === 0 ? "disabled" : ""}>◀ 戻る</button>
-        <button type="button" data-act="next" ${atEnd ? "disabled" : ""}>進む ▶</button>
+    const ic = (act, name, label, dis) => `<button type="button" class="btn dock-icon" data-act="${act}" aria-label="${label}" ${dis ? "disabled" : ""}>${icon(name)}</button>`;
+    app.innerHTML = `${head(line, opts.learnOnly ? "見る" : "手順を見る", lines.length > 1 ? `${idx + 1} / ${lines.length}` : "")}
+      <div class="dr-wrap">
+        ${titleBlock(line)}
+        <div class="dr-stage">
+          ${boardHtml({ pos, last: lastAt(line, ply), interactive: false, me: meOf(line) })}
+          <p class="jo-run t-sub">${ply ? `${ply}手目まで　` : "初期局面　"}${kifs}</p>
+          <p class="jo-note ${note ? "" : "empty"}">${note ? kifuInline(note) : "この手の解説はありません"}</p>
+          ${atEnd ? `<p class="dr-msg info"><span>${kifuInline(line.verdict || "")}</span></p>${sourcesHtml(line)}` : ""}
+        </div>
       </div>
-      <div class="actions">
-        ${opts.learnOnly
-          ? `<button type="button" class="primary" data-act="todrill">この手順を練習する</button>`
-          : `<button type="button" class="primary" data-act="todrill">${atEnd ? "練習する" : "最後まで見ずに練習する"}</button>`}
-      </div>`;
+      ${dock(ic("first", "first", "最初へ", ply === 0) + ic("prev", "prev", "1手戻る", ply === 0) + ic("next", "step", "1手進む", atEnd)
+        + `<button type="button" class="btn-primary" data-act="todrill">練習する</button>`, "操作")}`;
   }
 
   // ---- 練習 ----
@@ -214,32 +207,35 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
   function renderDrill() {
     const line = st.line;
     const isLast = idx + 1 >= lines.length;
-    app.innerHTML = `
-      ${head(line, `${idx + 1} / ${lines.length}`)}
-      ${boardHtml({ pos: st.pos, ...input.viewProps(), last: st.last, marks: st.marks, interactive: !st.done && !st.busy, me: meOf(line) })}
-      ${input.promoHtml()}
-      <p class="msg ${st.msgType}" aria-live="polite">${esc(st.msg) || "&nbsp;"}</p>
-      <div class="note-box ${st.note ? "" : "empty"}">${st.note ? esc(st.note) : `${st.ply}手目`}</div>
-      ${st.done ? `<p class="verdict">${esc(line.verdict || "")}</p>` : ""}
-      <div class="actions">
-        ${st.done
-          ? `<button type="button" class="primary" data-act="nextline">${isLast ? "おわる" : "次の手順へ"}</button>
-             <button type="button" data-act="relearn">手順を見直す</button>`
-          : `<button type="button" class="ghost" data-act="showhint">正解を見る</button>`}
-      </div>`;
+    app.innerHTML = `${head(line, "練習", `${idx + 1} / ${lines.length}`)}
+      <div class="dr-wrap">
+        ${titleBlock(line)}
+        <div class="dr-stage">
+          ${boardHtml({ pos: st.pos, ...input.viewProps(), last: st.last, marks: st.marks, interactive: !st.done && !st.busy, me: meOf(line) })}
+          ${input.promoHtml()}
+          <p class="dr-msg ${st.msgType}" aria-live="polite"><span>${kifuInline(st.msg)}</span></p>
+          <p class="jo-note ${st.note ? "" : "empty"}">${st.note ? kifuInline(st.note) : `${st.ply}手目`}</p>
+          ${st.done ? `<p class="t-sub">${kifuInline(line.verdict || "")}</p>` : ""}
+        </div>
+      </div>
+      ${dock(st.done
+        ? `<button type="button" class="btn" data-act="relearn">手順を見直す</button><button type="button" class="btn-primary" data-act="nextline">${isLast ? "おわる" : "次の手順へ"}</button>`
+        : `<button type="button" class="btn-text" data-act="showhint">正解を見る</button>`, "操作")}`;
   }
 
-  function head(line, label) {
-    return `<header class="play-head">
-        <button type="button" class="ghost back" data-act="back">← 戻る</button>
-        <span class="prog">${esc(label)}</span>
-      </header>
-      <p class="task"><strong>${esc(line.chapter.title)}</strong>　${esc(line.name)}</p>`;
+  // 上の帯（戻る・画面名・何本目）と進み具合の線
+  function head(line, mode, aside) {
+    return `${topbar({ back: { label: "戻る", act: "back" }, title: mode, aside: aside ? esc(aside) : "" })}
+      ${progressBar(idx + (st && st.mode === "drill" && st.done ? 1 : 0), lines.length)}`;
+  }
+  // 問題文の2行: 章の名前（注記）と手順の名前（明朝20px）
+  function titleBlock(line) {
+    return question(line.chapter.title, line.name);
   }
 
   function sourcesHtml(line) {
     if (!line.sources?.length) return "";
-    return `<p class="note">参考: ${line.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">資料${i + 1}</a>`).join("　")}</p>`;
+    return `<p class="t-note jo-src">参考: ${line.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">資料${i + 1}</a>`).join("　")}</p>`;
   }
 
   function finishSession() {
@@ -249,13 +245,13 @@ export function startJosekiSession(app, ctx, ids, opts = {}) {
     }
     if (opts.learnOnly || opts.forceDrill) { back(); return; }
     const ok = results.filter((r) => r.perfect).length;
-    app.innerHTML = `
-      <section class="card result">
-        <h2>今日の定跡　おわり</h2>
-        <p class="big">${ok} / ${results.length} 本 ノーミス</p>
-        <ul class="res-list">${results.map((r) => `<li class="${r.perfect ? "ok" : "ng"}">${r.perfect ? "○" : "×"} ${esc(ctx.lineById[r.id].chapter.title)}：${esc(ctx.lineById[r.id].name)}</li>`).join("")}</ul>
-        <button type="button" class="primary" data-act="back">ホームへ</button>
-      </section>`;
+    app.innerHTML = `${topbar({ back: { label: "ホーム", act: "back" }, title: "今日の定跡" })}
+      ${endScreen({
+        kicker: "おわり", ok, n: results.length, unit: "本 ノーミス",
+        note: "",
+        rows: results.map((r) => ({ ok: r.perfect, html: `${esc(ctx.lineById[r.id].chapter.title)}　<span class="nb">${esc(ctx.lineById[r.id].name)}</span>` })),
+      })}
+      ${dock(`<button type="button" class="btn-primary" data-act="back">ホームへ</button>`)}`;
   }
 
   app.onclick = (e) => {

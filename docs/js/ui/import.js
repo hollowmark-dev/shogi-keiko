@@ -1,6 +1,6 @@
 // 棋譜の取り込み: 将棋ウォーズなどの棋譜を貼り付けて、CPU戦と同じ対局記録として保存する
 import { SENTE, GOTE } from "../engine/shogi.js";
-import { esc } from "./dom.js";
+import { esc, topbar } from "./dom.js";
 import { parseGameText } from "../game/kifimport.js";
 import { loadGames, saveGames } from "../game/storage.js";
 import { formatDateTime, REASON_LABEL } from "../game/kifu.js";
@@ -21,9 +21,7 @@ export function renderImport(app, ctx) {
   }
 
   function header(back) {
-    return `<header class="play-head">
-      <button type="button" class="ghost back" data-act="${back}">← ${back === "home" ? "ホーム" : "戻る"}</button>
-      <span class="prog">棋譜を取り込む</span></header>`;
+    return topbar({ back: { label: back === "home" ? "ホーム" : "戻る", act: back }, title: "棋譜を取り込む" });
   }
 
   function render() {

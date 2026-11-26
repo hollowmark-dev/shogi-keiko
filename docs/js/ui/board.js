@@ -1,6 +1,7 @@
 // 盤と持ち駒の描画。状態は持たず、呼ぶたびに描き直す
 import { SENTE, GOTE, K, HAND_TYPES, pieceType, pieceColor } from "../engine/shogi.js";
 import { PIECE_CHAR, PIECE_NAME } from "../engine/notation.js";
+import { stamp } from "./dom.js";
 
 const FILES = ["９", "８", "７", "６", "５", "４", "３", "２", "１"];
 const RANKS = ["一", "二", "三", "四", "五", "六", "七", "八", "九"];
@@ -14,6 +15,7 @@ export const marksOf = (m) => ({ from: m.drop ? -1 : m.from, to: m.to, drop: m.d
 //   pos, selected, targets:Set, last:{from,to}, marks:{from,to}（正解の手の表示）, interactive,
 //   me: 手前に置く手番（既定は先手）, oppHand: "all" なら相手の持ち駒を「残り全部」と書く（詰将棋）,
 //   anyColor: true なら手番側の持ち駒を上下どちらでも押せる（検討画面）,
+//   stampSq: 正解の朱の丸印を重ねるマス（無ければ出さない）, stampDraw: true なら描いて出す（初回だけ）
 //   arrows: [{ from, to, drop, kind:"played"|"best"|"cand" }] 盤に重ねる矢印（from が -1 か drop ありなら移動先に二重丸）
 // }
 export function boardHtml(view) {
@@ -29,6 +31,7 @@ export function boardHtml(view) {
     if (selected && selected.from === s) cls.push("sel");
     if (targets.has(s)) cls.push("target");
     if (marks && (marks.from === s || marks.to === s)) cls.push("mark");
+    if (view.stampSq === s) cls.push("stamped"); // 正解の印のマス: 塗りは外し、枠と朱の丸だけ
     let inner = "", what = "空き";
     if (pc) {
       const t = pieceType(pc), color = pieceColor(pc);
@@ -55,7 +58,7 @@ export function boardHtml(view) {
     <div class="board-wrap">
       <div class="files">${files.map((f) => `<span>${f}</span>`).join("")}</div>
       <div class="board-row">
-        <div class="board">${cells.join("")}${arrowsSvg(view.arrows, flip)}</div>
+        <div class="board">${cells.join("")}${arrowsSvg(view.arrows, flip)}${stampOverlay(view.stampSq, view.stampDraw, flip)}</div>
         <div class="ranks">${ranks.map((r) => `<span>${r}</span>`).join("")}</div>
       </div>
     </div>
@@ -73,7 +76,7 @@ function handItems(pos, color, me, selected, interactive, marks) {
     const mk = marks && marks.drop === t ? " mark" : "";
     const label = `${color === SENTE ? "先手" : "後手"}の持ち駒 ${PIECE_LABEL[t]} ${n}枚`;
     const pressed = sel ? ` aria-pressed="true"` : "";
-    return `<button type="button" class="hand-pc${sel}${mk}" data-hand="${t}" ${interactive ? "" : "disabled"} aria-label="${label}"${pressed}>
+    return `<button type="button" class="hand-pc${n > 1 ? " multi" : ""}${sel}${mk}" data-hand="${t}" ${interactive ? "" : "disabled"} aria-label="${label}"${pressed}>
       <span class="pc ${color !== me ? "gote" : ""}">${PIECE_LABEL[t]}</span>${n > 1 ? `<span class="n">${n}</span>` : ""}</button>`;
   });
   return items.length ? items.join("") : `<span class="hand-rest">なし</span>`;
@@ -102,4 +105,12 @@ function arrowsSvg(arrows, flip) {
       <polygon class="ar-head ar-${a.kind}" points="${tx - ux * 6},${ty - uy * 6} ${bx - uy * hw},${by + ux * hw} ${bx + uy * hw},${by - ux * hw}"/>`;
   }).join("");
   return `<svg class="arrows" viewBox="0 0 ${AW * 9} ${AH * 9}" preserveAspectRatio="none" aria-hidden="true">${body}</svg>`;
+}
+
+// 正解のマスの上に重ねる朱の丸印（押せない・操作を待たせない）。盤の中の位置は % で決める
+function stampOverlay(sq, draw, flip) {
+  if (sq == null || sq < 0) return "";
+  let c = sq % 9, r = (sq / 9) | 0;
+  if (flip) { c = 8 - c; r = 8 - r; }
+  return `<span class="board-stamp" style="left:${(c * 100 / 9).toFixed(3)}%;top:${(r * 100 / 9).toFixed(3)}%">${stamp({ draw: !!draw, size: 40, label: "正解" })}</span>`;
 }

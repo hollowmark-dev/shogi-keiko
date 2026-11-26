@@ -23,13 +23,32 @@ export function currentPhase(firstDay, today) {
   return { ...PHASES[idx], index: idx, day: d + 1, week: Math.floor(d / 7) + 1 };
 }
 
-// 毎日のメニュー（合計30分）。auto のものは、その練習を最後までやると自動でつく。act はホームの「始める」ボタンの行き先
+// 毎日のメニュー（合計30分）。auto のものは、その練習を最後までやると自動でつく。act はホームの行の行き先
 export const MENU = [
   { key: "tsume", label: "詰将棋", min: 10, note: "今日の問題を解く", auto: "tsume", act: "daily" },
-  { key: "kata", label: "定跡", min: 5, note: "四間飛車の定跡ドリル（復習の手順と、新しい手順1本）", auto: "joseki", act: "joseki" },
-  { key: "game", label: "対局を1局", min: 10, note: "CPUと1局（将棋ウォーズで指して棋譜を取り込んでもよい）", act: "game" },
-  { key: "review", label: "振り返り", min: 5, note: "悪手ドリルを解く（対局を解析すると問題が増えます）", act: "drill" },
+  { key: "kata", label: "定跡", min: 5, note: "四間飛車の定跡ドリル", auto: "joseki", act: "joseki" },
+  { key: "game", label: "対局", min: 10, note: "CPUと1局（ウォーズの棋譜の取り込みでもよい）", act: "game" },
+  { key: "review", label: "振り返り", min: 5, note: "悪手ドリルを解く", act: "drill" },
 ];
+
+// 行の番号（明朝で出す。収録字: 一〜四）
+export const MENU_NUMS = ["一", "二", "三", "四", "五", "六"];
+
+// ホームの行の1行の補足（目安の分・件数）。o: { dailyCount, josekiCount, due(詰将棋の復習の数), mistakeN(悪手の数), dueM(悪手の期限の数) }
+export function menuMeta(m, o = {}) {
+  const min = `${m.min}分`;
+  if (m.key === "tsume") return `${min}・${o.dailyCount}問${o.due ? `・復習${o.due}` : ""}`;
+  if (m.key === "kata") return `${min}・${o.josekiCount}本`;
+  if (m.key === "game") return `${min}・1局`;
+  if (m.key === "review") return o.mistakeN ? `${min}・${o.dueM ? `期限${o.dueM}問` : "期限なし"}` : `${min}・まず対局を解析`;
+  return min;
+}
+
+// 「11月26日」（today は YYYY-MM-DD）
+export function dateLabel(today) {
+  const [, m, d] = String(today).split("-").map(Number);
+  return m && d ? `${m}月${d}日` : "";
+}
 
 // 未完了の最初の行の番号（全部終わっていれば -1）
 export function nextMenuIndex(menu, isDone) {
@@ -86,4 +105,17 @@ export function myMoveCount(totalMoves, isSente) {
 // 1手あたりの平均（秒・小数1桁）。手数が0なら null
 export function avgThinkSeconds(ms, count) {
   return count > 0 ? Math.round(((ms || 0) / count) / 100) / 10 : null;
+}
+
+// ---- 直近の稽古の列（ホームの題の下の丸の列） ----
+// その日の記録に、メニューのどれか1つでも完了の印があるか（稽古した日）
+export const isPracticeDay = (day) => MENU.some((m) => isDone(day, m.key));
+// today（YYYY-MM-DD）までの直近 n 日（既定14）。古い日から今日の順。→ [{ date, done, today }]
+export function recentDays(days, today, n = 14) {
+  const base = dayNum(today);
+  const key = (num) => new Date(num * 86400000).toISOString().slice(0, 10);
+  return Array.from({ length: n }, (_, i) => {
+    const date = key(base - (n - 1 - i));
+    return { date, done: isPracticeDay(days?.[date]), today: date === today };
+  });
 }

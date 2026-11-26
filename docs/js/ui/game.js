@@ -8,7 +8,8 @@ import { createCpu } from "../engine/cpu.js";
 import { isStopped } from "../engine/usi-session.js";
 import { boardHtml, lastOf } from "./board.js";
 import { createMoveInput } from "./board-input.js";
-import { esc, announce, copyText } from "./dom.js";
+import { esc, announce, copyText, topbar, dock, kifuText } from "./dom.js";
+import { icon } from "./icons.js";
 import { loadGames, saveGames, newId } from "../game/storage.js";
 import { renderGameReplay } from "./replay.js";
 import { positionKey, judgeRepetition, gameToKif, resultText } from "../game/kifu.js";
@@ -20,6 +21,7 @@ import { startJosekiSession } from "./joseki.js";
 const LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SIDES = [["sente", "先手"], ["gote", "後手"], ["random", "ランダム"]];
 const BOOK_MS = 400; // 練習モードでCPUが定跡の手を指すまでの間
+const GREET_MS = 600; // 開始の「お願いします」を出している時間
 
 let cpu = null; // 「もう一局」では読み込み済みのものを使い回す
 const getCpu = () => (cpu ||= createCpu());
@@ -48,34 +50,34 @@ export function renderGameSetup(app, ctx) {
     ctx.save();
   };
   app.innerHTML = `
-    <header class="play-head">
-      <button type="button" class="ghost back" data-act="home">← ホーム</button>
-      <span class="prog">CPUと対局</span>
-    </header>
-    <section class="card">
-      <h2>対局の設定</h2>
-      <label class="field">対局の種類
-        <select data-f="mode">
-          <option value="free" ${settings.gamePractice ? "" : "selected"}>ふつうの対局</option>
-          <option value="practice" ${settings.gamePractice ? "selected" : ""}>四間飛車の練習</option>
-        </select>
-      </label>
-      ${settings.gamePractice ? `<p class="note">あなたは後手の四間飛車、CPUは居飛車です。CPUは序盤を定跡の手順で指してきます。定跡を外れても対局は続き、終局後に外れた手を知らせます。</p>` : ""}
-      <label class="field">あなたの手番
-        <select data-f="side" ${settings.gamePractice ? "disabled" : ""}>${settings.gamePractice ? `<option selected>後手（練習モード）</option>` : SIDES.map(([v, l]) => `<option value="${v}" ${v === settings.gameSide ? "selected" : ""}>${l}</option>`).join("")}</select>
-      </label>
-      <label class="field">CPUの強さ
-        <select data-f="level">
-          <option value="auto" ${settings.cpuAuto ? "selected" : ""}>自動（いまレベル${levelLabel(settings.cpuRating)}）</option>
-          ${LEVELS.map((v) => `<option value="${v}" ${!settings.cpuAuto && v === settings.cpuLevel ? "selected" : ""}>レベル${v}</option>`).join("")}
-        </select>
-      </label>
-      <p class="note">自動: 勝つと少し強く、負けると少し弱くなります。${
+    ${topbar({ back: { label: "ホーム", act: "home" }, title: "CPUと対局" })}
+    <section class="blk setup">
+      <div class="set-list">
+        <label class="set-row"><span>対局の種類</span>
+          <select data-f="mode">
+            <option value="free" ${settings.gamePractice ? "" : "selected"}>ふつうの対局</option>
+            <option value="practice" ${settings.gamePractice ? "selected" : ""}>四間飛車の練習</option>
+          </select>
+        </label>
+        <label class="set-row"><span>あなたの手番</span>
+          <select data-f="side" ${settings.gamePractice ? "disabled" : ""}>${settings.gamePractice ? `<option selected>後手（練習）</option>` : SIDES.map(([v, l]) => `<option value="${v}" ${v === settings.gameSide ? "selected" : ""}>${l}</option>`).join("")}</select>
+        </label>
+        <label class="set-row"><span>CPUの強さ</span>
+          <select data-f="level">
+            <option value="auto" ${settings.cpuAuto ? "selected" : ""}>自動（いまレベル${levelLabel(settings.cpuRating)}）</option>
+            ${LEVELS.map((v) => `<option value="${v}" ${!settings.cpuAuto && v === settings.cpuLevel ? "selected" : ""}>レベル${v}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      ${settings.gamePractice ? `<p class="t-sub setup-note">あなたは後手の四間飛車、CPUは居飛車です。CPUは序盤を定跡の手順で指します。外れても対局は続き、終局後に外れた手を知らせます。</p>` : ""}
+      <p class="t-note">自動は、勝つと少し強く、負けると少し弱くなります。${
         recent ? `直近${recent.count}局の勝率は${Math.round(recent.rate * 100)}%です。` : ""}</p>
-      <p class="note">持ち時間なし・待ったなし。終わった対局は100局まで残ります。</p>
-      <button type="button" class="primary wide" data-act="start">対局を始める</button>
-    </section>
-    <div class="row"><button type="button" data-act="list">過去の対局（${n}局）</button></div>`;
+      <p class="t-note">持ち時間なし・待ったなし。終わった対局は100局まで残ります。</p>
+      <div class="setup-actions">
+        <button type="button" class="btn-primary w-full" data-act="start">対局を始める</button>
+        <button type="button" class="btn-text" data-act="list">過去の対局（${n}局）</button>
+      </div>
+    </section>`;
   app.onclick = (e) => {
     const b = e.target.closest("button[data-act]");
     if (!b || !app.contains(b)) return;
@@ -104,8 +106,9 @@ export function startGame(app, ctx, opts) {
     pos: pos0, legal: legalMoves(pos0), moves: [], kifs: [], keys: [positionKey(pos0)], checks: [false],
     last: null,
     loading: true, thinking: false, over: null, rec: null,
-    msg: "エンジンを準備しています…", copyMsg: "", showText: "",
+    msg: "エンジンを準備しています…", copyMsg: "", showText: "", menuOpen: false, kifOpen: false,
     myMs: 0, since: null, // 自分の考えた時間の合計（確定ぶん）と、今の手番の開始時刻
+    greetAt: 0, curtainOff: false, curtainSeen: false, // 開始のあいさつを出した時刻／終局の幕を一時的に外しているか／幕の出る動きを済ませたか
   };
   let alive = true;
   const engine = getCpu();
@@ -228,7 +231,7 @@ export function startGame(app, ctx, opts) {
 
   function resign() {
     if (st.over || st.loading) return;
-    if (!confirm("投了しますか？")) return;
+    if (!confirm("投了しますか？")) { render(); return; }
     engine.stop();
     // 0手の投了は対局にならないので記録せず、設定画面に戻す
     if (!st.moves.length) { leave(() => renderGameSetup(app, ctx)); window.scrollTo(0, 0); return; }
@@ -248,63 +251,111 @@ export function startGame(app, ctx, opts) {
     const d = st.dev;
     const text = deviationText(d);
     if (text) {
-      return `<p class="msg info">${esc(text)}</p>
-        <button type="button" class="wide" data-act="joseki">この局面から定跡を練習する</button>`;
+      return `<p class="t-body after-text">${esc(text)}</p>
+        <button type="button" class="btn w-full" data-act="joseki">この局面から定跡を練習する</button>`;
     }
     const line = d.status === "cpu" ? `CPUが${d.ply}手目で定跡を離れました。あなたはそこまで定跡どおりでした。`
       : d.status === "end" ? "定跡の手順を最後まで指せました。"
       : "定跡の途中で対局が終わりました。外れた手はありません。";
-    return `<p class="msg ok">${esc(line)}</p>`;
+    return `<p class="t-body after-text">${esc(line)}</p>`;
+  }
+
+  // 駒台の右端に、手番の印（朱の細い線）と一言・経過時間を入れる。boardHtml の出力の駒台の中身に足す
+  const inStand = (html, cls, extra, turn) => html.replace(
+    new RegExp('(<div class="hand ' + cls + '[^"]*)">([\\s\\S]*?)</div>'),
+    (_, open, inner) => `${open}${turn ? " turn" : ""}">${inner}${extra}</div>`,
+  );
+
+  // 終局の幕に出す題: 「まで84手 先手の勝ち」（千日手は「まで84手 千日手」）
+  function resultTitle() {
+    const n = st.moves.length;
+    if (st.rec.result === "draw") return `まで${n}手 千日手`;
+    const winner = st.rec.result === "win" ? me : me ^ 1;
+    return `まで${n}手 ${winner === SENTE ? "先手" : "後手"}の勝ち`;
+  }
+
+  // 終局の幕: 盤の上に薄い地。題・朱の細い線・主ボタン1つ・文字ボタン
+  function curtainHtml(enter) {
+    if (!st.over) return "";
+    if (!st.rec) {
+      return `<div class="curtain${enter ? " enter" : ""}" role="region" aria-label="対局の結果">
+        <p class="t-body curtain-msg">${esc(st.msg)}</p>
+        <div class="curtain-sub">
+          <button type="button" class="btn-text" data-act="again">設定に戻る</button>
+          <button type="button" class="btn-text" data-act="home">ホームへ</button></div></div>`;
+    }
+    const avg = avgThinkSeconds(st.myMs, myMoveCount(st.kifs.length, me === SENTE));
+    const note = [st.nextLevel != null ? `次の強さ レベル${levelLabel(st.nextLevel)}` : "", avg != null ? `1手平均 ${avg}秒` : ""].filter(Boolean)
+      .map((t) => `<span class="nb">${esc(t)}</span>`).join(`<span class="curtain-dot" aria-hidden="true"> ・ </span>`);
+    return `<div class="curtain${enter ? " enter" : ""}" role="region" aria-label="対局の結果">
+      <h2 class="curtain-title">${esc(resultTitle())}</h2>
+      <span class="curtain-rule" aria-hidden="true"></span>
+      <p class="t-sub curtain-line"><span class="nb">${esc(resultText(st.rec).replace("。", "・"))}</span></p>
+      ${note ? `<p class="t-note curtain-line">${note}</p>` : ""}
+      ${practice ? practiceHtml() : ""}
+      <button type="button" class="btn-primary curtain-main" data-act="analyze">この一局を振り返る</button>
+      <p class="t-note curtain-note">悪手が見つかると、悪手ドリルの問題になります</p>
+      <div class="curtain-sub">
+        <button type="button" class="btn-text" data-act="again">もう一局</button>
+        <button type="button" class="btn-text" data-act="home">ホームへ</button>
+        <button type="button" class="btn-text" data-act="curtain">盤を見る</button>
+      </div>
+      ${st.copyMsg ? `<p class="t-note curtain-line">${esc(st.copyMsg)}</p>` : ""}
+      ${st.showText ? `<textarea class="kif-text" readonly rows="6" aria-label="KIF形式の棋譜">${esc(st.showText)}</textarea>` : ""}
+    </div>`;
   }
 
   function render() {
     const turnMe = myTurn();
+    const inChk = turnMe && inCheck(st.pos, me);
     const view = { pos: st.pos, ...input.viewProps(), last: st.last, interactive: turnMe, me };
-    let msg, msgType = "";
-    if (st.over && !st.rec) { msg = st.msg; msgType = "ng"; }
-    else if (st.over) {
-      msg = resultText(st.rec);
-      if (st.nextLevel != null) msg += `　次の自動の強さはレベル${levelLabel(st.nextLevel)}です。`;
-      msgType = st.over.result === "lose" ? "ng" : st.over.result === "win" ? "ok" : "info";
-    }
-    else if (st.broken) { msg = st.msg; msgType = "ng"; }
-    else if (st.loading) msg = st.msg;
-    else if (st.thinking) { msg = "考え中…"; msgType = "info"; }
-    else msg = inCheck(st.pos, me) ? "あなたの番です。王手されています。" : "あなたの番です。";
+    const oppTurn = !st.over && !st.loading && st.thinking;
+    // 画面に出す一言（読み込み中・異常）。ふだんの「あなたの番です」は駒台に出すので、読み上げ用に隠して持つ
+    let statusHtml = "", live = "";
+    if (st.broken) statusHtml = `<p class="t-body game-status ng" aria-live="polite">${esc(st.msg)}</p>`;
+    else if (st.loading) statusHtml = `<p class="t-sub game-status" aria-live="polite">${esc(st.msg)}</p>`;
+    else if (!st.over) live = st.thinking ? "考え中です。" : inChk ? "あなたの番です。王手されています。" : "あなたの番です。";
     const n = st.kifs.length;
-    const mine = myMoveCount(n, me === SENTE);
-    const avg = st.over && st.rec ? avgThinkSeconds(st.myMs, mine) : null;
-    const clockLine = st.loading ? "" : `<p class="clock">あなた <span data-clock>${clockText()}</span>${avg != null ? `　1手あたり平均 ${avg}秒` : ""}</p>`;
-    const kifs = st.kifs.map((k, i) => `<span class="${i === n - 1 ? "cur" : ""}"><i>${i + 1}</i>${esc(k)}</span>`).join("");
-    const buttons = st.over && !st.rec
-      ? `<button type="button" data-act="again">設定に戻る</button>
-         <button type="button" class="ghost" data-act="home">ホームへ</button>`
-      : st.over
-      ? `${practice ? practiceHtml() : ""}
-         <button type="button" class="primary wide" data-act="analyze">この対局を解析する</button>
-         <p class="note after-note">悪手が見つかると、悪手ドリルの問題になります</p>
-         <button type="button" class="wide" data-act="again">もう一局</button>
-         <div class="sub-actions">
-           <button type="button" data-act="copy">棋譜をコピー</button>
-           <button type="button" data-act="list">対局の一覧</button>
-           <button type="button" class="ghost" data-act="home">ホームへ</button>
-         </div>`
-      : `<button type="button" class="ghost" data-act="resign" ${st.loading ? "disabled" : ""}>投了</button>`;
-    app.innerHTML = `
-      <header class="play-head">
-        <button type="button" class="ghost back" data-act="home" aria-label="ホームへ戻る">← ホーム</button>
-        <span class="prog">${practice ? "四間飛車の練習" : "CPUと対局"}　レベル${levelLabel(level)}${auto ? "（自動）" : ""}　${me === SENTE ? "先手" : "後手"}</span>
-      </header>
-      ${boardHtml(view)}
-      ${input.promoHtml()}
-      <p class="msg ${msgType}" aria-live="polite">${esc(msg)}</p>
-      ${clockLine}
-      <div class="kif-list" aria-label="棋譜">${kifs || `<span class="empty">まだ指していません</span>`}</div>
-      ${st.copyMsg ? `<p class="note">${esc(st.copyMsg)}</p>` : ""}
-      ${st.showText ? `<textarea class="kif-text" readonly rows="8" aria-label="KIF形式の棋譜">${esc(st.showText)}</textarea>` : ""}
-      <div class="${st.over && st.rec ? "after-game" : "actions"}">${buttons}</div>`;
-    const list = app.querySelector(".kif-list");
-    if (list) list.scrollTop = list.scrollHeight;
+    let board = boardHtml(view);
+    const meSlot = st.loading ? "" : `<span class="stand-info"><span class="stand-note">${turnMe ? (inChk ? "王手・あなたの番" : "あなたの番") : "あなた"}</span><span class="stand-clock t-kifu" data-clock>${clockText()}</span></span>`;
+    const oppSlot = oppTurn ? `<span class="stand-info"><span class="stand-note">考え中…</span></span>` : "";
+    board = inStand(board, "hand-me", meSlot, turnMe);
+    board = inStand(board, "hand-opp", oppSlot, oppTurn);
+
+    // 開始のあいさつ: 盤の中央に 600ms。描き直しで動きが最初からにならないよう、経った時間ぶん進めて出す
+    const greetElapsed = st.greetAt ? Date.now() - st.greetAt : GREET_MS;
+    const greet = st.greetAt && greetElapsed < GREET_MS && !st.over
+      ? `<div class="greet" style="animation-delay:-${greetElapsed}ms" aria-hidden="true">お願いします</div>` : "";
+    const enter = st.over && !st.curtainSeen && !st.curtainOff;
+    if (st.over && !st.curtainOff) st.curtainSeen = true;
+    const curtain = st.curtainOff ? "" : curtainHtml(enter);
+
+    // 棋譜の帯（下の固定の帯）: 左に横に流れる棋譜、右端に全手を開くボタン
+    const mv = st.kifs.map((k, i) => `<span class="ks-mv${i === n - 1 ? " cur" : ""}"><i>${i + 1}</i><b class="t-kifu">${esc(kifuText(k))}</b></span>`).join("");
+    const strip = dock(`<div class="ks-run" role="group" aria-label="指した手">${mv || `<span class="t-note">まだ指していません</span>`}</div>
+      <button type="button" class="btn-text ks-open" data-act="kifs" aria-expanded="${st.kifOpen}" aria-label="棋譜の全手を${st.kifOpen ? "閉じる" : "開く"}">${icon("kifu-list")}<span>全手</span></button>`, "棋譜");
+    const sheet = st.kifOpen && n
+      ? `<div class="ks-sheet"><ol class="ks-all" aria-label="棋譜（全手）">${st.kifs.map((k, i) => `<li><i>${i + 1}</i><span class="t-kifu">${esc(kifuText(k))}</span></li>`).join("")}</ol></div>` : "";
+
+    const menu = `<div class="menu-wrap">
+        <button type="button" class="back menu-btn" data-act="menu" aria-label="メニュー" aria-expanded="${st.menuOpen}">${icon("menu")}</button>
+        ${st.menuOpen ? `<div class="menu-pop">${st.over ? `
+          <button type="button" class="menu-item" data-act="copy" ${st.rec ? "" : "disabled"}>${icon("copy")}<span>棋譜をコピー</span></button>
+          <button type="button" class="menu-item" data-act="list">${icon("kifu-list")}<span>対局の一覧</span></button>
+          <button type="button" class="menu-item" data-act="home">${icon("back")}<span>ホームへ</span></button>` : `
+          <button type="button" class="menu-item" data-act="resign" ${st.loading ? "disabled" : ""}>${icon("resign")}<span>投了する</span></button>
+          <button type="button" class="menu-item" data-act="home">${icon("back")}<span>やめてホームへ</span></button>`}</div>` : ""}</div>`;
+    const title = `${practice ? "練習・" : ""}レベル${levelLabel(level)}・${me === SENTE ? "先手" : "後手"}`;
+    app.innerHTML = `<div class="game">
+      ${topbar({ back: { label: "", act: "home", aria: "ホームへ戻る" }, title, aside: menu, center: true })}
+      <div class="game-stage">
+        ${statusHtml}${live ? `<p class="sr-only" aria-live="polite">${live}</p>` : ""}
+        <div class="stage-board">${board}${input.promoHtml()}${greet}${curtain}</div>
+        ${st.over && st.curtainOff ? `<button type="button" class="btn-text stage-back" data-act="curtain">結果を見る</button>` : ""}
+      </div>
+    </div>${strip}${sheet}`;
+    const all = app.querySelector(".ks-all");
+    if (all) all.scrollTop = all.scrollHeight;
     if (st.showText) app.querySelector(".kif-text")?.select();
     syncClock();
   }
@@ -312,11 +363,19 @@ export function startGame(app, ctx, opts) {
   app.onchange = null;
   app.onclick = (e) => {
     const el = e.target.closest("button");
-    if (!el || !app.contains(el)) return;
+    if (!el || !app.contains(el)) {
+      if (st.menuOpen && !e.target.closest(".menu-wrap")) { st.menuOpen = false; render(); }
+      return;
+    }
+    if (st.menuOpen && !el.closest(".menu-wrap")) { st.menuOpen = false; render(); } // 外を押したらメニューを閉じて、そのまま処理する
     if (input.handleClick(el)) return;
     const act = el.dataset.act;
+    if (act === "menu") { st.menuOpen = !st.menuOpen; render(); return; }
+    if (act === "kifs") { st.kifOpen = !st.kifOpen; render(); return; }
+    if (act === "curtain") { st.curtainOff = !st.curtainOff; render(); return; }
+    st.menuOpen = false;
     if (act === "home") {
-      if (!st.over && st.moves.length && !confirm("対局をやめてホームへ戻ります。この対局は記録されません。")) return;
+      if (!st.over && st.moves.length && !confirm("対局をやめてホームへ戻ります。この対局は記録されません。")) { render(); return; }
       leave(ctx.goHome);
     } else if (act === "resign") resign();
     else if (act === "copy") copyKif();
@@ -340,7 +399,9 @@ export function startGame(app, ctx, opts) {
     .then(() => {
       if (!alive) return;
       st.loading = false;
+      st.greetAt = Date.now();
       render();
+      setTimeout(() => { if (alive) app.querySelector(".greet")?.remove(); }, GREET_MS);
       if (st.pos.turn !== me) cpuMove();
     })
     .catch((e) => { if (alive) { st.msg = e?.message || "エンジンを読み込めませんでした。ホームに戻って再読み込みしてください。"; render(); } });

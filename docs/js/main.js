@@ -8,7 +8,7 @@ import { renderImport } from "./ui/import.js";
 import { renderBackup } from "./ui/backup.js";
 import { startDrill } from "./ui/drill.js";
 import { extractMistakes, addMistakes, replaceGameMistakes, registerGames, pruneProgress } from "./game/mistakes.js";
-import { showStorageBanner } from "./ui/dom.js";
+import { showStorageBanner, enterScreen } from "./ui/dom.js";
 import { flattenLines, buildJosekiSession } from "./game/joseki.js";
 import { buildSession, todayStr, dayNum } from "./game/srs.js";
 import {
@@ -19,6 +19,8 @@ import {
 } from "./game/storage.js";
 
 const app = document.getElementById("app");
+// 画面を替えたあとの共通の後始末: 先頭へスクロールして、180ms のフェードで入れる
+function go() { window.scrollTo(0, 0); enterScreen(app); }
 
 async function main() {
   // 保存できないときは画面上部に知らせる。起動時に書き込みテストをして、事前に気づけるようにする
@@ -68,20 +70,20 @@ async function main() {
     startDrill(opts = {}) {
       app.onchange = null;
       startDrill(app, ctx, opts && typeof opts === "object" && !(opts instanceof Event) ? opts : {});
-      window.scrollTo(0, 0);
+      go();
     },
     startJoseki() {
       const ids = buildJosekiSession(lines, ctx.jprogress, ctx.day, ctx.settings.josekiCount);
       app.onchange = null;
       startJosekiSession(app, ctx, ids);
-      window.scrollTo(0, 0);
+      go();
     },
-    josekiList() { renderJosekiList(app, ctx); window.scrollTo(0, 0); },
-    startGame() { renderGameSetup(app, ctx); window.scrollTo(0, 0); },
-    gameList() { renderGameList(app, ctx); window.scrollTo(0, 0); },
-    startImport() { renderImport(app, ctx); window.scrollTo(0, 0); },
-    startBackup() { renderBackup(app, ctx); window.scrollTo(0, 0); },
-    statsView() { renderStats(app, ctx); window.scrollTo(0, 0); },
+    josekiList() { renderJosekiList(app, ctx); go(); },
+    startGame() { renderGameSetup(app, ctx); go(); },
+    gameList() { renderGameList(app, ctx); go(); },
+    startImport() { renderImport(app, ctx); go(); },
+    startBackup() { renderBackup(app, ctx); go(); },
+    statsView() { renderStats(app, ctx); go(); },
     goHome,
     start(only) {
       const ids = buildSession(problems, ctx.progress, ctx.settings, ctx.day, only);
@@ -89,7 +91,7 @@ async function main() {
       app.onchange = null;
       ctx.title = only ? `${only}手詰` : "今日の詰将棋";
       startSession(app, ctx, ids);
-      window.scrollTo(0, 0);
+      go();
     },
   };
   // 日付をまたいでも古い日付のままにならないよう、取り直す
@@ -104,7 +106,7 @@ async function main() {
   function goHome() {
     refreshDay();
     renderHome(app, ctx);
-    window.scrollTo(0, 0);
+    go();
   }
   // 解析済みで、まだ問題にしていない対局を拾う（解析後に画面を離れた場合など）。壊れた記録があっても起動は止めない
   try {
