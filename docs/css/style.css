@@ -843,3 +843,13 @@ button.jo-today { display: flex; width: 100%; margin-bottom: var(--sp-24); }
 .rp-right::-webkit-scrollbar { width: 8px; }
 .rp-right::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
 .rp-right::-webkit-scrollbar-track { background: transparent; }
+
+/* アプリとしてのインストールの案内（ui/install.js） */
+.install { display: flex; gap: var(--sp-16); align-items: flex-start; border-block: 1px solid var(--line); padding: var(--sp-16) 0; }
+.install img { flex: none; border-radius: 13px; box-shadow: 0 0 0 1px var(--line-strong); }
+.install-body { flex: 1; min-width: 0; }
+.install h2, .install p { margin: 0; }
+.install p + .t-note { margin-top: var(--sp-8); }
+.install-steps { margin: var(--sp-8) 0 0; padding-left: 1.4em; font-size: var(--fs-16); line-height: var(--lh-16); }
+.install-actions { display: flex; align-items: center; gap: var(--sp-16); margin-top: var(--sp-8); }
+.install-actions .btn-text:first-child { margin-left: calc(var(--sp-16) * -1); }

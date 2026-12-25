@@ -54,6 +54,7 @@
   - 区分ごとの大きかった悪手から、その局面の再生に飛べる。未解析の対局はまとめて解析できる
   - 動作環境: エンジンは SharedArrayBuffer を使うため、PCかAndroidのChrome/Firefoxを想定。iOS Safari は未確認。初回はページが自動で1回再読み込みされる（`coi-serviceworker.js` による）
 
+- **アプリとしてインストール**: ホームに案内を出す（Chrome 系はボタン、iPhone と Android は手順）。「あとで」を押すと道具の欄に移る。iPhone では Safari の記録がアプリに移らないので、バックアップで移す。開くには通信が要る
 - **記録のバックアップ**: 記録をすべて1つのJSONファイルに書き出し、読み込んで置き換えられる（記録はこの端末のブラウザにしかないため）。保存に失敗したときは画面上部に知らせる
 
 ## 問題について
@@ -133,6 +134,8 @@ npm run build-joseki  # content/joseki.json → docs/data/joseki.json
 | `docs/js/game/variation.js` | 検討の変化の状態遷移（本譜か判定・分岐・戻る・本譜に戻る）。純粋関数 |
 | `docs/js/game/candidates.js` | 候補手の表示用の整形（あなたから見た評価値・詰みの言葉・本譜の手の順位）。純粋関数 |
 | `scripts/level-match.mjs` | 強さの段階どうしを対局させる検証用（`node scripts/level-match.mjs <levelA> <levelB> <games>`） |
+| `docs/js/ui/install.js` | インストールの案内（端末ごとの出し分け） |
+| `docs/manifest.webmanifest`・`docs/icons/` | アプリの名前とアイコン（盤の升目に朱の駒） |
 | `docs/js/ui/` | 画面 |
 
 ## これから作るもの

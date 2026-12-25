@@ -4,6 +4,7 @@ import { stats, tiersIn, tierUnlocked, tierLabel, dueCount, dayNum } from "../ga
 import { mistakeDueCount } from "../game/mistakes.js";
 import { esc, rowLink, stamp, kifuText } from "./dom.js";
 import { icon } from "./icons.js";
+import { installHtml, installToolHtml, setInstallHidden, runInstall } from "./install.js";
 import { renderGameReplay } from "./replay.js";
 import { pickRecentGame, miniGraphHtml } from "./mini-graph.js";
 import { SENTE } from "../engine/shogi.js";
@@ -152,7 +153,7 @@ export function renderHome(app, ctx, opts = {}) {
   const recentBlk = recentGameHtml(games, !graphDrawn);
   const toolsBlk = `<section class="blk">
           <h2 class="t-h blk-h">道具</h2>
-          <div class="tool-grid">${tools}</div>
+          <div class="tool-grid">${tools}${installToolHtml()}</div>
         </section>`;
   const phaseBlk = `<section class="blk phase-blk">
           <h2 class="t-h blk-h">${esc(phase.name)}</h2>
@@ -189,7 +190,7 @@ export function renderHome(app, ctx, opts = {}) {
         </section>`;
 
   // 広い画面: 左は今日のメニューと道具だけ。右は直近の一局・直近の対局・段階の節。狭い画面は1列（直近の一局はメニューの下）
-  const main = wide ? menuBlk + toolsBlk : menuBlk + recentBlk + toolsBlk + phaseBlk + progressBlk + settingsBlk;
+  const main = wide ? menuBlk + installHtml() + toolsBlk : menuBlk + installHtml() + recentBlk + toolsBlk + phaseBlk + progressBlk + settingsBlk;
   const side = wide ? `<aside class="home-side">${recentBlk}${recentListHtml(games)}${phaseBlk}${progressBlk}${settingsBlk}</aside>` : "";
 
   app.innerHTML = `<div class="home">
@@ -227,6 +228,13 @@ export function renderHome(app, ctx, opts = {}) {
       app.onchange = null;
       renderGameReplay(app, ctx, rec, { focusPly: Number(b.dataset.ply) || undefined, backLabel: "ホーム", onBack: () => ctx.goHome() });
       window.scrollTo(0, 0);
+      return;
+    }
+    if (act === "install") { runInstall(); return; }
+    if (act === "installLater" || act === "installShow") {
+      setInstallHidden(act === "installLater");
+      renderHome(app, ctx);
+      if (act === "installShow") document.getElementById("install")?.scrollIntoView({ block: "center" });
       return;
     }
     const only = /^only(\d+)$/.test(act) ? Number(act.slice(4)) : 0; // 「◯手詰だけ解く」

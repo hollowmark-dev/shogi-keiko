@@ -66,7 +66,8 @@ function walk(dir, out = []) {
 }
 
 // 元のフォントに無い字（駒台の印など。明朝の見出しには使わない）
-const EXEMPT = new Set(["☗", "☖"]);
+// 共: インストールの案内の「共有」（iPhone のボタンの名前）だけに出る。本文なのでゴシックで表示される
+const EXEMPT = new Set(["☗", "☖", "共"]);
 
 test("画面に出る字（U+2000 より上）がすべて同梱の明朝に入っている", () => {
   const have = woff2Chars(readFileSync(join(DOCS, "fonts", "ShipporiMinchoB1-SemiBold-subset.woff2")));

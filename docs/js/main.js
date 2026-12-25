@@ -1,4 +1,5 @@
 import { renderHome } from "./ui/home.js";
+import { watchInstall } from "./ui/install.js";
 import { startSession } from "./ui/play.js";
 import { renderJosekiList, startJosekiSession } from "./ui/joseki.js";
 import { renderGameSetup } from "./ui/game.js";
@@ -119,6 +120,7 @@ async function main() {
     }
   } catch { /* 取りこぼし拾いに失敗しても、ホームは出す */ }
   goHome();
+  watchInstall(() => { if (app.querySelector(".home")) renderHome(app, ctx); });
 }
 
 main().catch(() => {
